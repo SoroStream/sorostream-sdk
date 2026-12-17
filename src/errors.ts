@@ -68,12 +68,19 @@ export class TransactionFailedError extends SoroStreamError {
 export class RateLimitExceededError extends SoroStreamError {
   readonly queueDepth: number;
   readonly queueLimit: number;
+  /**
+   * Minimum number of milliseconds the caller should wait before retrying,
+   * derived from the write-rate limiter's configured interval. Provided as a
+   * hint for backoff/retry UX; not a guarantee of success on retry.
+   */
+  readonly suggestedRetryAfterMs: number;
 
-  constructor(queueDepth: number, queueLimit: number) {
+  constructor(queueDepth: number, queueLimit: number, suggestedRetryAfterMs: number) {
     super(`Rate limit exceeded: ${queueDepth}/${queueLimit}`);
     this.name = 'RateLimitExceededError';
     this.queueDepth = queueDepth;
     this.queueLimit = queueLimit;
+    this.suggestedRetryAfterMs = suggestedRetryAfterMs;
   }
 }
 
@@ -81,6 +88,18 @@ export class InvalidAddressError extends SoroStreamError {
   constructor(address: string) {
     super(`Invalid Stellar address: ${address}`);
     this.name = 'InvalidAddressError';
+  }
+}
+
+/**
+ * Thrown by `encodeI128` when a value falls outside the signed 128-bit range.
+ * Typed (rather than a bare `RangeError`) so callers can `instanceof`-check
+ * it the same way as {@link InvalidAddressError}. (Issue #977)
+ */
+export class InvalidI128Error extends SoroStreamError {
+  constructor(value: bigint) {
+    super(`Value ${value} is outside the i128 range`);
+    this.name = 'InvalidI128Error';
   }
 }
 
@@ -179,7 +198,7 @@ export class SoroStreamMemoError extends SoroStreamError {
  * an auth failure, …) before letting it propagate out of an adapter method.
  * Not required — an adapter may throw any `Error` — but using it gives
  * `withRetry`'s failure logs and `SoroStreamRetryExhaustedError.originalError`
- * a consistent shape. See CUSTOM_TRANSPORT.md.
+ * a consistent shape. See docs/CUSTOM_TRANSPORT.md.
  */
 export class SoroStreamTransportError extends SoroStreamError {
   /** The lower-level error that caused this transport failure, if any. */

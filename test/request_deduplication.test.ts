@@ -107,6 +107,33 @@ describe('RequestDeduplicator (#426)', () => {
     });
   });
 
+  it('joins a caller arriving in the same microtask turn as the first call', async () => {
+    const dedup = new RequestDeduplicator();
+    let calls = 0;
+    const factory = async (): Promise<number> => {
+      calls++;
+      await new Promise((r) => setTimeout(r, 5));
+      return 42;
+    };
+
+    // Both calls are issued synchronously, before any await yields control.
+    const first = dedup.dedupe('k', factory);
+    const second = dedup.dedupe('k', factory);
+
+    // The entry is registered synchronously, so the second caller joins it.
+    expect(dedup.has('k')).toBe(true);
+
+    const results = await Promise.all([first, second]);
+
+    expect(calls).toBe(1);
+    expect(results).toEqual([42, 42]);
+    expect(dedup.stats()).toMatchObject({ requests: 2, started: 1, deduplicated: 1, inFlight: 0 });
+
+    // The entry is removed after settlement per documented behavior.
+    expect(dedup.has('k')).toBe(false);
+    expect(dedup.size).toBe(0);
+  });
+
   it('does not share requests across different keys', async () => {
     const dedup = new RequestDeduplicator();
     let calls = 0;
@@ -447,5 +474,90 @@ describe('SoroStreamClient read deduplication (#426)', () => {
     await client.getStream('14');
     client.setNetwork('futurenet');
     expect((client as never as { requestDedup: { size: number } }).requestDedup.size).toBe(0);
+  });
+});
+
+// ── #435 / clear() + same-key dedupe() interleaving ─────────────────────────
+
+describe('RequestDeduplicator clear() + fresh dedupe() interleaving', () => {
+  it('a fresh dedupe() after clear() is not removed by the old entry settling', async () => {
+    const dedup = new RequestDeduplicator();
+
+    // Track call count so we can confirm two distinct requests run.
+    let calls = 0;
+
+    // Manually-controlled first request so we can interleave clear() + dedupe().
+    let resolveFirst!: (v: number) => void;
+    const firstFactory = () =>
+      new Promise<number>((resolve) => {
+        calls++;
+        resolveFirst = resolve;
+      });
+
+    // Start the first in-flight entry.
+    const first = dedup.dedupe('k', firstFactory);
+    expect(dedup.has('k')).toBe(true);
+
+    // clear() detaches tracking; the first entry's settle-cleanup will find
+    // this.inFlight.get('k') !== entry and must NOT delete the new entry.
+    dedup.clear();
+    expect(dedup.has('k')).toBe(false);
+
+    // A fresh dedupe() registers a brand-new entry for the same key.
+    let resolveSecond!: (v: number) => void;
+    const secondFactory = () =>
+      new Promise<number>((resolve) => {
+        calls++;
+        resolveSecond = resolve;
+      });
+    const second = dedup.dedupe('k', secondFactory);
+    expect(dedup.has('k')).toBe(true);
+
+    // Settle the first request — its cleanup must leave the new entry intact.
+    resolveFirst(1);
+    await first;
+
+    // The new entry must still be tracked after the old one's finally() ran.
+    expect(dedup.has('k')).toBe(true);
+
+    // Settle the second request and confirm both callers receive their own values.
+    resolveSecond(2);
+    expect(await second).toBe(2);
+    expect(dedup.has('k')).toBe(false);
+
+    expect(calls).toBe(2);
+    expect(dedup.stats().started).toBe(2);
+    expect(dedup.stats().deduplicated).toBe(0);
+  });
+
+  it('a joiner arriving after clear() does not share the pre-clear entry', async () => {
+    const dedup = new RequestDeduplicator();
+    let calls = 0;
+
+    let resolveFirst!: (v: string) => void;
+    const first = dedup.dedupe(
+      'key',
+      () =>
+        new Promise<string>((r) => {
+          calls++;
+          resolveFirst = r;
+        }),
+    );
+
+    dedup.clear();
+
+    // This new call must start its own request, not join the cleared one.
+    const second = dedup.dedupe('key', () => {
+      calls++;
+      return Promise.resolve('fresh');
+    });
+
+    resolveFirst('old');
+    const [v1, v2] = await Promise.all([first, second]);
+
+    expect(v1).toBe('old');
+    expect(v2).toBe('fresh');
+    expect(calls).toBe(2);
+    expect(dedup.stats().deduplicated).toBe(0);
   });
 });

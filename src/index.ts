@@ -1,11 +1,14 @@
 export { VERSION, SDK_VERSION } from './version.js';
 export { SoroStreamClient, createClient } from './SoroStreamClient.js';
+export { loadSorostreamConfig, mergeSorostreamConfig } from './sorostream-config.js';
+export type { SorostreamConfig } from './sorostream-config.js';
 export type {
   SoroStreamClientOptions,
   SimulateOnlyResult,
   SoroStreamConfigUpdate,
   ConfigUpdatedEvent,
   CreateStreamsParams,
+  CreateClientOptions,
 } from './SoroStreamClient.js';
 export type {
   StorageAdapter,
@@ -125,11 +128,12 @@ export { serializeStream, deserializeStream, buildUnsignedXdr } from './serializ
 export type { SerializedStream } from './serialization.js';
 export { ScValCache, cachedScVal, cachedBool, cachedScValBase64 } from './scValCache.js';
 export type { BuildUnsignedXdrParams } from './types.js';
-export { getTransactionHistory, getAddressActivity } from './horizon.js';
+export { getTransactionHistory, getAddressActivity, resolveHorizonUrl } from './horizon.js';
 export type {
   StreamTransaction,
   TransactionHistoryPage,
   TransactionHistoryOptions,
+  HorizonUrlOverrides,
 } from './horizon.js';
 export { CircuitBreaker } from './circuitBreaker.js';
 export { withRetry, RetryBackoff, isTransientRpcError, computeBackoffDelay } from './retry.js';
@@ -186,8 +190,9 @@ export {
   decodeI128,
   decodeBytes,
   decodeString,
+  requireAddressWithExistenceCheck,
 } from './contractEncoders.js';
-export type { ContractCallEncoder } from './contractEncoders.js';
+export type { ContractCallEncoder, AddressExistenceCheckOptions } from './contractEncoders.js';
 export { createSimplePriceFeed } from './priceFeed.js';
 export type { SimplePriceFeedOptions } from './priceFeed.js';
 export { encodeMemo, encodeMemoHash, decodeMemo } from './memo.js';
@@ -199,6 +204,7 @@ export {
   StreamAlreadyLockedError,
   TransactionFailedError,
   InvalidAddressError,
+  InvalidI128Error,
   AccountNotFoundError,
   InsufficientBalanceError,
   ZeroDurationError,
@@ -220,6 +226,7 @@ export {
   MetadataTooLargeError,
   BatchOperationLimitExceededError,
   FeeBumpExpiredError,
+  RateLimitExceededError,
 } from './errors.js';
 export type { XdrValidationErrorCode } from './errors.js';
 export { assertEnvelopeUnmutated } from './xdrValidation.js';
@@ -305,6 +312,7 @@ export type {
   PaginationParams,
   PaginatedStreams,
   WebhookConfig,
+  WebhookDeliveryFailure,
   WriteOptions,
   FormatUSDCOptions,
   StreamDrift,
@@ -426,7 +434,11 @@ export {
   verifyFileIntegrity,
   verifyManifest,
 } from './bundleIntegrity.js';
-export type { IntegrityEntry, IntegrityManifest } from './bundleIntegrity.js';
+export type {
+  IntegrityEntry,
+  IntegrityManifest,
+  ManifestResourceResolver,
+} from './bundleIntegrity.js';
 
 // ── Issue #758: Gas/fee profiler ─────────────────────────────────────────────
 export { GasProfiler } from './profiler.js';
@@ -437,7 +449,7 @@ export type { SimulationProfile, ProfileReport, ProfilerConfig } from './profile
 // It is distinct from WriteRateLimiter (token-bucket for write operations)
 // and PriorityRequestQueue (multi-lane priority queue for RPC calls).
 // See docs/rate-limiting.md for the full comparison.
-export { RateLimiter } from './rate-limiter.js';
+export { RateLimiter, RateLimiterCancelledError } from './rate-limiter.js';
 
 // ── Issue #760: Replay transport for deterministic testing ──────────────────
 export { ReplayTransport, ReplayFixtureError, ReplayFixtureParseError } from './replayTransport.js';
@@ -449,3 +461,12 @@ export type {
   ReplayingRpcTransport,
   ReplayOptions,
 } from './replayTransport.js';
+
+// ── Issue #755: Address book ─────────────────────────────────────────────────
+export {
+  InMemoryAddressBook,
+  PersistedAddressBook,
+  AddressBookValidationError,
+  AddressBookNotFoundError,
+} from './addressBook.js';
+export type { AddressBook, AddressBookEntry, PersistedAddressBookOptions } from './addressBook.js';

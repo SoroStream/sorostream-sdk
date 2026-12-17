@@ -5,7 +5,8 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import * as fc from 'fast-check';
-import { Keypair, StrKey } from '@stellar/stellar-sdk';
+import { Keypair, StrKey, xdr } from '@stellar/stellar-sdk';
+import type { rpc } from '@stellar/stellar-sdk';
 import {
   encodeAddress,
   encodeI128,
@@ -16,6 +17,8 @@ import {
   decodeBytes,
   decodeString,
 } from '../src/contractEncoders.js';
+import { InvalidI128Error } from '../src/errors.js';
+import { parseContractEvent } from '../src/contractEvents.js';
 
 const SEED = Number(process.env.FC_SEED ?? 588);
 const I128_MIN = -(2n ** 127n);
@@ -55,8 +58,8 @@ describe('contractEncoders round-trip (#588)', () => {
   });
 
   it('encodeI128 rejects out-of-range values', () => {
-    expect(() => encodeI128(I128_MAX + 1n)).toThrow(RangeError);
-    expect(() => encodeI128(I128_MIN - 1n)).toThrow(RangeError);
+    expect(() => encodeI128(I128_MAX + 1n)).toThrow(InvalidI128Error);
+    expect(() => encodeI128(I128_MIN - 1n)).toThrow(InvalidI128Error);
   });
 
   it('encodeBytes', () => {
@@ -74,5 +77,74 @@ describe('contractEncoders round-trip (#588)', () => {
         expect(decodeString(encodeString(value))).toBe(value);
       }),
     );
+  });
+});
+
+describe('parseContractEvent defensive scValToNative handling (#873)', () => {
+  // A ScVal that scValToNative cannot decode: a symbol whose bytes are not
+  // valid UTF-8. Decoding it throws, exercising the try/catch fallbacks.
+  // Note: scValToNative lossy-decodes invalid-UTF-8 symbol/string bytes via
+  // TextDecoder (producing U+FFFD) rather than throwing, so an invalid
+  // address is used instead — Address.fromScVal throws on a malformed
+  // account ID, which is the only scValToNative path that reliably throws
+  // for a value built through the type-safe xdr.ScVal constructors.
+  const malformedScVal = () =>
+    xdr.ScVal.scvAddress(
+      new xdr.ScAddress(
+        'scAddressTypeAccount',
+        xdr.PublicKey.publicKeyTypeEd25519(Buffer.alloc(31)),
+      ),
+    );
+
+  const validSymbol = (s: string) => xdr.ScVal.scvSymbol(s);
+
+  const makeEvent = (topics: xdr.ScVal[], value: xdr.ScVal): rpc.Api.EventResponse =>
+    ({
+      type: 'contract',
+      contractId: StrKey.encodeContract(Buffer.alloc(32)),
+      topic: topics,
+      value,
+      ledger: 1,
+      ledgerClosedAt: '2024-01-01T00:00:00Z',
+      txHash: 'a'.repeat(64),
+      transactionIndex: 0,
+      operationIndex: 0,
+      inSuccessfulContractCall: true,
+    }) as unknown as rpc.Api.EventResponse;
+
+  it('falls back when topic[0] cannot be decoded', () => {
+    const event = makeEvent([malformedScVal(), validSymbol('transfer')], validSymbol('ok'));
+    const payload = parseContractEvent(event);
+    expect(payload).toBeDefined();
+    // Unknown events (rawType decode failed or unrecognised) carry rawData
+    // instead of a resolved `streamId` field. The event's "value" here
+    // decodes fine (to the string "ok"), so only rawType is asserted.
+    expect(payload.rawType).toBeNull();
+  });
+
+  it('falls back when topic[1] cannot be decoded', () => {
+    const event = makeEvent([validSymbol('transfer'), malformedScVal()], validSymbol('ok'));
+    const payload = parseContractEvent(event);
+    expect(payload).toBeDefined();
+    // topic[0] decodes fine, so rawType reflects it regardless of topic[1].
+    expect(payload.rawType).toBe('transfer');
+  });
+
+  it('falls back when the value cannot be decoded', () => {
+    const event = makeEvent([validSymbol('transfer'), validSymbol('from')], malformedScVal());
+    const payload = parseContractEvent(event);
+    expect(payload).toBeDefined();
+    // topic[0]/topic[1] decode fine; only the value's decode fails and
+    // falls back to an empty rawData record.
+    expect(payload.rawType).toBe('transfer');
+    expect((payload as { rawData: unknown }).rawData).toEqual({});
+  });
+
+  it('falls back when all scVals cannot be decoded', () => {
+    const event = makeEvent([malformedScVal(), malformedScVal()], malformedScVal());
+    const payload = parseContractEvent(event);
+    expect(payload).toBeDefined();
+    expect(payload.rawType).toBeNull();
+    expect((payload as { rawData: unknown }).rawData).toEqual({});
   });
 });

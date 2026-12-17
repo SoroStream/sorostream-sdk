@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { SoroStreamClient } from '../src/SoroStreamClient.js';
+import { waitForLedger, POLL_JITTER_RATIO } from '../src/readConsistency.js';
 import { Account, Keypair, Networks, TransactionBuilder } from '@stellar/stellar-sdk';
 import type { WalletAdapter } from '../src/types.js';
 
@@ -171,5 +172,55 @@ describe('#564 read-consistency guarantee after writes', () => {
     const stream = await client.getStream('1');
     expect(server.simulateTransaction.mock.calls.length).toBe(callsBefore);
     expect(stream).toEqual({ id: '1', stale: true });
+  });
+});
+
+describe('#722 waitForLedger polling jitter', () => {
+  it('varies consecutive poll intervals within bounded jitter', async () => {
+    {
+      const pollIntervalMs = 1000;
+      const minInterval = pollIntervalMs * (1 - POLL_JITTER_RATIO);
+      const maxInterval = pollIntervalMs * (1 + POLL_JITTER_RATIO);
+
+      const targetLedger = 5;
+      let currentLedger = 0;
+      const getLatestLedger = vi.fn().mockImplementation(async () => {
+        currentLedger += 1;
+        return { sequence: currentLedger };
+      });
+
+      const delays: number[] = [];
+      const originalSetTimeout = globalThis.setTimeout;
+      const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+        fn: (...args: any[]) => void,
+        delay?: number,
+        ...args: any[]
+      ) => {
+        if (typeof delay === 'number' && delay > 0) {
+          delays.push(delay);
+        }
+        return originalSetTimeout(fn, 0, ...args);
+      }) as typeof setTimeout);
+
+      try {
+        await waitForLedger({ getLatestLedger } as any, targetLedger, {
+          pollIntervalMs,
+          timeoutMs: 60_000,
+        });
+      } finally {
+        setTimeoutSpy.mockRestore();
+      }
+
+      expect(getLatestLedger).toHaveBeenCalled();
+      expect(delays.length).toBeGreaterThanOrEqual(3);
+
+      for (const delay of delays) {
+        expect(delay).toBeGreaterThanOrEqual(Math.floor(minInterval));
+        expect(delay).toBeLessThanOrEqual(Math.ceil(maxInterval));
+      }
+
+      const distinct = new Set(delays);
+      expect(distinct.size).toBeGreaterThan(1);
+    }
   });
 });

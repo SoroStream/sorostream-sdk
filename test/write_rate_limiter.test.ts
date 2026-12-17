@@ -60,6 +60,27 @@ describe('WriteRateLimiter (#542) - Queue Capacity Behavior', () => {
     await expect(pending).resolves.toBeUndefined();
   });
 
+  it('exposes a positive suggestedRetryAfterMs derived from maxPerSecond', async () => {
+    // maxPerSecond: 10 → interval = 100ms
+    limiter.acquire('write'); // free
+    limiter.acquire('write'); // queued (slot 1/2)
+    const pending = limiter.acquire('write'); // queued (slot 2/2)
+
+    try {
+      await limiter.acquire('write');
+      expect.unreachable('expected acquire() to reject');
+    } catch (error) {
+      expect(error).toBeInstanceOf(RateLimitExceededError);
+      const rle = error as RateLimitExceededError;
+      // The hint must be a positive number; for maxPerSecond=10 it should be 100ms.
+      expect(rle.suggestedRetryAfterMs).toBeGreaterThan(0);
+      expect(rle.suggestedRetryAfterMs).toBe(100);
+    }
+
+    await vi.advanceTimersByTimeAsync(300);
+    await expect(pending).resolves.toBeUndefined();
+  });
+
   it('should allow operations up to queue capacity without rejection', async () => {
     const promise1 = limiter.acquire('write'); // free
     const promise2 = limiter.acquire('write'); // queued (slot 1/2), within capacity
@@ -87,5 +108,36 @@ describe('WriteRateLimiter (#542) - Queue Capacity Behavior', () => {
 
     // The queue has room again now that earlier operations completed.
     await expect(limiter.acquire('write')).resolves.toBeUndefined();
+  });
+});
+
+describe('WriteRateLimiter (#973) - burst: 0 behaves identically to the default burst: 1', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('produces the same per-operation timing for burst: 0 and the default burst', async () => {
+    vi.useFakeTimers();
+
+    const runSequence = async (burst: number | undefined): Promise<number[]> => {
+      const limiter = new WriteRateLimiter({ maxPerSecond: 10, burst, queueSize: 0 });
+      const start = Date.now();
+      const completedAt: number[] = [];
+      const operations = [0, 1, 2].map(() =>
+        limiter.acquire('write').then(() => {
+          completedAt.push(Date.now() - start);
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(500);
+      await Promise.all(operations);
+      return completedAt;
+    };
+
+    const withBurstZero = await runSequence(0);
+    const withDefaultBurst = await runSequence(undefined);
+
+    expect(withBurstZero).toEqual(withDefaultBurst);
+    // Sanity check: the first operation is free and the rest are spaced by the 100ms interval.
+    expect(withDefaultBurst).toEqual([0, 100, 200]);
   });
 });

@@ -4,10 +4,14 @@
 
 ## Overview
 
-`ScValCache` (in `src/scValCache.ts`) reduces allocation pressure on hot paths
-by caching the `xdr.ScVal` objects produced by `nativeToScVal`.  Because these
-objects are immutable XDR structures, the same instance can be safely reused
-across multiple calls.
+`ScValCache` (in `src/scValCache.ts`) speeds up hot paths by caching the result
+of `nativeToScVal` (for an `address`, that is StrKey decoding and checksum
+validation).  `xdr.ScVal` objects are ordinary **mutable** JS objects, so the
+cache does not share them: each entry stores the value's serialized XDR (a
+base64 string) and every `get` returns a **fresh, independent** `xdr.ScVal`
+decoded from it.  A caller can mutate what it receives without affecting the
+cache or any other caller (issue #985).  Use `cache.has(value, type)` to check
+whether an entry is currently cached without touching its LRU position.
 
 ---
 
@@ -21,6 +25,15 @@ deterministic insertion order of JavaScript's native `Map`:
 | **Hit** | Entry is moved to the tail (delete → re-insert) → most recently used |
 | **Miss** | New entry appended to the tail |
 | **Eviction** | When `size >= maxSize`, the head entry (least recently used) is removed before inserting the new entry |
+
+Every access updates recency: a cache **hit promotes the entry to the tail**,
+and **eviction always removes the head** (the least recently used entry).  As a
+result, a **hot key that is accessed frequently survives eviction pressure**
+even if it was inserted early, while cold keys inserted more recently are
+evicted first.  This is the behaviour required by issue
+[#721](https://github.com/SoroStream/sorostream-sdk/issues/721) and is covered
+by a regression test that keeps a hot key alive under eviction pressure that
+would have evicted it under pure insertion-order eviction.
 
 This gives **O(1)** amortised complexity for reads, writes, and eviction —
 `Map` iteration, deletion, and insertion are all O(1) in V8 and JavaScriptCore.

@@ -12,7 +12,7 @@
  * Issue #269.
  */
 
-import { scValToNative, xdr } from '@stellar/stellar-sdk';
+import { nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk';
 import type { rpc } from '@stellar/stellar-sdk';
 import { safeBigInt, safeIdString } from './utils.js';
 
@@ -273,7 +273,13 @@ function toBigInt(v: unknown): bigint {
     if (!Number.isSafeInteger(v)) return safeBigInt(v);
     return BigInt(v);
   }
-  if (typeof v === 'string') return BigInt(v);
+  if (typeof v === 'string') {
+    try {
+      return BigInt(v);
+    } catch {
+      return 0n;
+    }
+  }
   return 0n;
 }
 
