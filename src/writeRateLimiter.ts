@@ -80,6 +80,7 @@ export class WriteRateLimiter {
   private readonly queueSize: number;
   private readonly buckets = new Map<string, TokenBucket>();
   private waiting = 0;
+  private disposed = false;
 
   constructor(options: WriteRateLimitOptions) {
     if (options.maxPerSecond <= 0) {
@@ -91,8 +92,23 @@ export class WriteRateLimiter {
     this.shared = options.shared ?? false;
   }
 
+  /** Permanently stops the limiter so later acquire() calls reject instead of queueing. */
+  dispose(): void {
+    this.disposed = true;
+    this.buckets.clear();
+  }
+
+  /** Alias for dispose(), for callers that model teardown as stopping the limiter. */
+  stop(): void {
+    this.dispose();
+  }
+
   /** Waits until a slot is available for the given operation, then returns. */
   async acquire(operationName: string): Promise<void> {
+    if (this.disposed) {
+      throw new Error('WriteRateLimiter: cannot acquire, limiter has been disposed or stopped');
+    }
+
     // Get the appropriate bucket based on shared setting
     const key = this.shared ? '__shared__' : operationName;
     let bucket = this.buckets.get(key);
