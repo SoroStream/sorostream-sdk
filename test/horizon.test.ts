@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SoroStreamClient } from '../src/SoroStreamClient.js';
-import { HORIZON_URLS } from '../src/horizon.js';
+import { assertValidHorizonUrl, HORIZON_URLS } from '../src/horizon.js';
 
 const CONTRACT_ID = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
 const ACCOUNT_ID = 'GAXXZ5XSL2VTQPGWB3LPU5273HSJXMK7VHLZTF2XKW65QFZVA3XKULQZ';
@@ -74,5 +74,93 @@ describe('Horizon URL configuration', () => {
           telemetry: false,
         }),
     ).toThrow(/Invalid Horizon URL/);
+  });
+});
+
+describe('assertValidHorizonUrl', () => {
+  // ── valid inputs ──────────────────────────────────────────────────────────
+
+  it('accepts a plain root HTTPS URL', () => {
+    expect(assertValidHorizonUrl('https://horizon.stellar.org')).toBe(
+      'https://horizon.stellar.org',
+    );
+  });
+
+  it('accepts a plain root HTTP URL', () => {
+    expect(assertValidHorizonUrl('http://localhost:8000')).toBe('http://localhost:8000');
+  });
+
+  it('accepts a URL with a non-root path (reverse-proxy use case)', () => {
+    // Path suffixes are intentionally supported so operators can mount Horizon
+    // at a sub-path behind a reverse proxy without needing a separate domain.
+    expect(assertValidHorizonUrl('https://proxy.example.com/horizon')).toBe(
+      'https://proxy.example.com/horizon',
+    );
+  });
+
+  it('accepts a URL with a multi-segment path', () => {
+    expect(assertValidHorizonUrl('https://proxy.example.com/stellar/horizon/v2')).toBe(
+      'https://proxy.example.com/stellar/horizon/v2',
+    );
+  });
+
+  it('strips trailing slashes', () => {
+    expect(assertValidHorizonUrl('https://horizon.stellar.org/')).toBe(
+      'https://horizon.stellar.org',
+    );
+    expect(assertValidHorizonUrl('https://proxy.example.com/horizon/')).toBe(
+      'https://proxy.example.com/horizon',
+    );
+    expect(assertValidHorizonUrl('https://proxy.example.com/horizon///')).toBe(
+      'https://proxy.example.com/horizon',
+    );
+  });
+
+  // ── invalid inputs — protocol ─────────────────────────────────────────────
+
+  it('rejects a non-URL string', () => {
+    expect(() => assertValidHorizonUrl('not a url')).toThrow(/Invalid Horizon URL/);
+  });
+
+  it('rejects javascript: scheme', () => {
+    expect(() => assertValidHorizonUrl('javascript:alert(1)')).toThrow(/Invalid Horizon URL/);
+  });
+
+  it('rejects ftp:// scheme', () => {
+    expect(() => assertValidHorizonUrl('ftp://horizon.example.com')).toThrow(/Invalid Horizon URL/);
+  });
+
+  it('rejects data: URI', () => {
+    expect(() => assertValidHorizonUrl('data:text/plain,hello')).toThrow(/Invalid Horizon URL/);
+  });
+
+  // ── invalid inputs — credentials ──────────────────────────────────────────
+
+  it('rejects a URL with a username', () => {
+    expect(() => assertValidHorizonUrl('https://user@horizon.example.com')).toThrow(
+      /Invalid Horizon URL/,
+    );
+  });
+
+  it('rejects a URL with a username and password', () => {
+    expect(() => assertValidHorizonUrl('https://user:pass@horizon.example.com')).toThrow(
+      /Invalid Horizon URL/,
+    );
+  });
+
+  // ── invalid inputs — query string ─────────────────────────────────────────
+
+  it('rejects a URL with a query string', () => {
+    expect(() => assertValidHorizonUrl('https://horizon.example.com?network=testnet')).toThrow(
+      /Invalid Horizon URL/,
+    );
+  });
+
+  // ── invalid inputs — hash fragment ───────────────────────────────────────
+
+  it('rejects a URL with a hash fragment', () => {
+    expect(() => assertValidHorizonUrl('https://horizon.example.com#section')).toThrow(
+      /Invalid Horizon URL/,
+    );
   });
 });
