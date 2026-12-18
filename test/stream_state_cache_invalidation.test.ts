@@ -10,7 +10,7 @@
  *   so the caller is forced to fetch fresh state from RPC.
  * - Unrelated stream entries in the same cache are unaffected.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { LocalStorageStreamCache } from '../src/streamStateCache.js';
 import type { StorageAdapter } from '../src/adapters.js';
 import type { SerializedStream } from '../src/serialization.js';
@@ -140,5 +140,19 @@ describe('StreamStateCache invalidation after mutating operations (issue #728)',
     expect(cache.get('testnet', 'stream-x')).toBeUndefined();
     // The mainnet entry for the same stream ID is kept intact.
     expect(cache.get('mainnet', 'stream-x')?.id).toBe('stream-x');
+  });
+
+  it('delete() on a stream ID that was never cached is a silent no-op (issue #1054)', () => {
+    const adapter = memoryAdapter();
+    const removeItem = vi.spyOn(adapter, 'removeItem');
+    const cache = new LocalStorageStreamCache(adapter);
+    cache.set('testnet', stream('stream-existing'));
+
+    expect(() => cache.delete('testnet', 'never-cached')).not.toThrow();
+
+    expect(removeItem).toHaveBeenCalledTimes(1);
+    expect(removeItem).toHaveBeenCalledWith('sorostream_stream_cache:testnet:never-cached');
+    expect(cache.get('testnet', 'never-cached')).toBeUndefined();
+    expect(cache.get('testnet', 'stream-existing')?.id).toBe('stream-existing');
   });
 });
