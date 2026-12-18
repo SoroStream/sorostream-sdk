@@ -385,6 +385,15 @@ export type { Logger, LogLevel, CreateLoggerOptions } from './logger.js';
 export { StreamStateMachine, InvalidStateTransitionError } from './state-machine.js';
 export type { StreamState, StreamAction } from './state-machine.js';
 export {
+  createFreighterAdapter,
+  connectWallet,
+  createMultisigAdapter,
+  createClaimDelegateAdapter,
+  KmsWalletAdapter,
+  createKmsWalletAdapter,
+  createKmsAdapter,
+  createWalletConnectV2Adapter,
+  createXDEFIAdapter,
   AlbedoWalletAdapter,
   createAlbedoWalletAdapter,
   createAlbedoAdapter,
@@ -394,6 +403,13 @@ export {
   LedgerWalletAdapter,
   createLedgerWalletAdapter,
   createLedgerAdapter,
+  createHardwareWalletAdapter,
+} from './wallet.js';
+export type {
+  ClaimDelegateConfig,
+  WalletConnectV2AdapterConfig,
+  HardwareWalletDevice,
+  HardwareWalletAdapterConfig,
 } from './wallet.js';
 export type {
   AlbedoWalletAdapterConfig,
