@@ -71,7 +71,16 @@ export interface TransactionHistoryOptions {
   horizonUrl?: string;
 }
 
-/** Validates and normalizes an HTTP(S) Horizon base URL. */
+/**
+ * Validates and normalizes an HTTP(S) Horizon base URL.
+ *
+ * Plain `http:` URLs are only accepted when the hostname is a loopback
+ * address (`localhost`, `127.0.0.1`, or `::1`), matching the security posture
+ * of the RPC URL validator (which rejects non-loopback `http://` URLs via
+ * `InsecureRpcUrlError`). This allows local development and testing against a
+ * self-hosted Horizon instance while preventing credentials and transaction
+ * data from being sent in cleartext to remote hosts.
+ */
 export function assertValidHorizonUrl(horizonUrl: string): string {
   let url: URL;
   try {
@@ -92,7 +101,19 @@ export function assertValidHorizonUrl(horizonUrl: string): string {
     );
   }
 
+  if (url.protocol === 'http:' && !isLoopbackHostname(url.hostname)) {
+    throw new TypeError(
+      `Insecure Horizon URL: "${horizonUrl}". Plain http:// is only allowed for loopback hosts (localhost, 127.0.0.1, ::1); use https:// instead.`,
+    );
+  }
+
   return url.href.replace(/\/+$/, '');
+}
+
+/** Returns true when the hostname refers to a loopback address. */
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1';
 }
 
 /**
