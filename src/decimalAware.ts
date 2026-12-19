@@ -23,9 +23,9 @@ export interface TokenMetadataProvider {
   getTokenMetadata(tokenAddress: string): Promise<TokenMetadata>;
 }
 
-// ── Negative-lookup cache (issues #684, #XXX) ────────────────────────────────
+// ── Negative-lookup cache (issues #684, #1017) ───────────────────────────────
 //
-// SCOPING NOTE (issue #XXX):
+// SCOPING NOTE (issue #1017):
 // The cache is keyed by `networkPassphrase + '\0' + tokenAddress` rather than
 // by token address alone.  A failed decimals lookup on testnet therefore never
 // poisons the same token address on mainnet (or any other network), and two
@@ -172,7 +172,7 @@ export function fromStroopsForToken(units: bigint, decimals: number): string {
  * milliseconds so that repeated calls do not re-trigger the RPC fallback
  * (issue #684).
  *
- * ### Cross-network isolation (issue #XXX)
+ * ### Cross-network isolation (issue #1017)
  * The negative-lookup cache is scoped by `networkKey` so that a failed lookup
  * on testnet cannot poison the same token address on mainnet.  Pass the
  * Stellar network passphrase (e.g. `Networks.TESTNET`) or any other
