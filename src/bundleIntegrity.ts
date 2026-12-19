@@ -89,7 +89,7 @@ export const DEFAULT_MANIFEST_FILENAME = 'integrity-manifest.json';
  * Files are sorted alphabetically by their relative path so that the manifest
  * is deterministic across platforms.
  *
- * ### Self-exclusion (issue #XXX)
+ * ### Self-exclusion
  * If `distDir` already contains a manifest from a previous build, naively
  * including it in the new manifest would record a hash that becomes stale the
  * instant the new manifest is written to disk.  `excludeFile` names the
