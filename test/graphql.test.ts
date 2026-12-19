@@ -59,6 +59,20 @@ describe('bigIntScalarConfig', () => {
     expect(bigIntScalarConfig.parseValue(42)).toBe(42n);
   });
 
+  it('round-trips amounts near Number.MAX_SAFE_INTEGER without precision loss', () => {
+    const justAboveSafe = BigInt(Number.MAX_SAFE_INTEGER) + 1n;
+    const serialized = bigIntScalarConfig.serialize(justAboveSafe);
+    const parsed = bigIntScalarConfig.parseValue(serialized);
+    expect(typeof parsed).toBe('bigint');
+    expect(parsed).toBe(justAboveSafe);
+
+    const huge = 123_456_789_012_345_678_901_234_567_890n;
+    const serializedHuge = bigIntScalarConfig.serialize(huge);
+    const parsedHuge = bigIntScalarConfig.parseValue(serializedHuge);
+    expect(typeof parsedHuge).toBe('bigint');
+    expect(parsedHuge).toBe(huge);
+  });
+
   it('parses string and int literals', () => {
     expect(bigIntScalarConfig.parseLiteral({ kind: 'StringValue', value: '500' })).toBe(500n);
     expect(bigIntScalarConfig.parseLiteral({ kind: 'IntValue', value: '500' })).toBe(500n);

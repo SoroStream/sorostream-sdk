@@ -3,11 +3,12 @@
  * FetchAdapter so the SDK can run in environments (e.g. React Native) that
  * don't provide `localStorage` / `WebSocket` / `fetch` as globals.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { SoroStreamClient, createClient } from '../src/SoroStreamClient.js';
 import { resolveFederationAddress, watchClaimableWs } from '../src/utils.js';
 import type { WalletAdapter } from '../src/types.js';
 import type { StorageAdapter } from '../src/adapters.js';
+import { getDefaultWebSocketFactory, getDefaultFetchAdapter } from '../src/adapters.js';
 
 const VALID_CONTRACT = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
 
@@ -161,5 +162,45 @@ describe('WebSocketFactory — watchClaimableWs', () => {
     } finally {
       (globalThis as { WebSocket?: unknown }).WebSocket = originalWebSocket;
     }
+  });
+});
+
+describe('getDefaultWebSocketFactory / getDefaultFetchAdapter — missing globals (#1025)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('both return null without throwing when neither WebSocket nor fetch is defined', () => {
+    vi.stubGlobal('WebSocket', undefined);
+    vi.stubGlobal('fetch', undefined);
+
+    expect(() => getDefaultWebSocketFactory()).not.toThrow();
+    expect(() => getDefaultFetchAdapter()).not.toThrow();
+    expect(getDefaultWebSocketFactory()).toBeNull();
+    expect(getDefaultFetchAdapter()).toBeNull();
+  });
+});
+
+describe('getDefaultFetchAdapter — lazy global lookup (#1026)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('picks up a fetch polyfill installed after the adapter was created', async () => {
+    vi.stubGlobal('fetch', undefined);
+
+    const adapter = getDefaultFetchAdapter();
+    expect(adapter).not.toBeNull();
+
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true }),
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const response = await adapter!('https://example.com/resource');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledWith('https://example.com/resource');
+    expect(response.ok).toBe(true);
   });
 });
