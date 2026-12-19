@@ -234,6 +234,11 @@ export interface FreighterMobileOptions {
    * Custom bridge checker to verify Freighter Mobile availability.
    */
   checkBridge?: () => Promise<boolean>;
+  /**
+   * Network the client is configured for. Used to build the `network` query
+   * parameter of the deep-link URL in `getPublicKey()`. Default: `'testnet'`.
+   */
+  network?: Network;
 }
 
 /**
@@ -245,7 +250,10 @@ export async function createFreighterMobileAdapter(
   options: FreighterMobileOptions = {},
 ): Promise<WalletAdapter> {
   const timeoutMs = options.timeoutMs ?? 5000;
+  const network: Network = options.network ?? 'testnet';
 
+  // When no `checkBridge` is supplied, the bridge-availability check is skipped
+  // entirely and the adapter resolves with placeholder values (default path).
   if (options.checkBridge) {
     const bridgeAvailable = await Promise.race([
       options.checkBridge(),
@@ -273,10 +281,7 @@ export async function createFreighterMobileAdapter(
     },
 
     async getPublicKey(): Promise<string> {
-      // For simplicity in this stub, we'll use testnet as the default network.
-      // In a real app, you might want to get the network from the client context.
-      const network = 'testnet';
-      const freighterNetwork = FREIGHTER_MOBILE_NETWORK_MAP[network as Network] || 'public';
+      const freighterNetwork = FREIGHTER_MOBILE_NETWORK_MAP[network] || 'public';
       const url = `${FREIGHTER_MOBILE_SCHEME}://${FREIGHTER_MOBILE_HOST}/${FREIGHTER_MOBILE_GET_PUBLIC_KEY_PATH}?network=${freighterNetwork}`;
       // In a real app, we would open the URL and wait for the response via a callback or event listener.
       // For this stub, we'll just open the URL and return a placeholder.

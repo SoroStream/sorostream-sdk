@@ -90,6 +90,54 @@ describe('createFreighterMobileAdapter', () => {
         'freighter://sign/public-key?network=testnet',
       );
     });
+
+    it('should use network=public for mainnet clients', async () => {
+      vi.stubGlobal('Linking', mockLinking);
+
+      const adapter = await createFreighterMobileAdapter({ network: 'mainnet' });
+      await adapter.getPublicKey();
+
+      expect(mockLinking.openURL).toHaveBeenCalledWith(
+        'freighter://sign/public-key?network=public',
+      );
+    });
+
+    it('should use network=futurenet for futurenet clients', async () => {
+      vi.stubGlobal('Linking', mockLinking);
+
+      const adapter = await createFreighterMobileAdapter({ network: 'futurenet' });
+      await adapter.getPublicKey();
+
+      expect(mockLinking.openURL).toHaveBeenCalledWith(
+        'freighter://sign/public-key?network=futurenet',
+      );
+    });
+
+    it('should default to network=testnet when no network is configured', async () => {
+      vi.stubGlobal('Linking', mockLinking);
+
+      const adapter = await createFreighterMobileAdapter();
+      await adapter.getPublicKey();
+
+      expect(mockLinking.openURL).toHaveBeenCalledWith(
+        'freighter://sign/public-key?network=testnet',
+      );
+    });
+  });
+
+  describe('default path (no checkBridge)', () => {
+    it('skips the bridge check and resolves placeholder values', async () => {
+      vi.stubGlobal('Linking', mockLinking);
+
+      const adapter = await createFreighterMobileAdapter();
+
+      await expect(adapter.getPublicKey()).resolves.toBe(
+        'PLACEHOLDER_PUBLIC_KEY_FROM_FREIGHTER_MOBILE',
+      );
+      await expect(adapter.signTransaction('test_xdr_string', 'testnet')).resolves.toBe(
+        'PLACEHOLDER_SIGNED_XDR_FROM_FREIGHTER_MOBILE',
+      );
+    });
   });
 
   describe('signTransaction', () => {
