@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { RetryBackoff, jitterDelay } from '../src/retry.js';
+import { RetryBackoff, jitterDelay, computeBackoffDelay } from '../src/retry.js';
 
 describe('RetryBackoff', () => {
   beforeEach(() => {
@@ -214,6 +214,37 @@ describe('jitterDelay', () => {
       expect(jitterDelay(1000)).toBe(1250);
     } finally {
       randomSpy2.mockRestore();
+    }
+  });
+});
+
+describe('computeBackoffDelay', () => {
+  it('stays finite and clamped at maxDelayMs for very large attempt numbers', () => {
+    const baseDelayMs = 200;
+    const maxDelayMs = 5000;
+
+    for (const attempt of [1000, 1024, 10_000]) {
+      const delay = computeBackoffDelay(attempt, baseDelayMs, maxDelayMs);
+      expect(Number.isFinite(delay)).toBe(true);
+      expect(delay).toBeLessThanOrEqual(maxDelayMs);
+      expect(delay).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('keeps jittered delay within ±25% of maxDelayMs for large attempt numbers', () => {
+    const baseDelayMs = 200;
+    const maxDelayMs = 5000;
+    const attempt = 1024;
+
+    const raw = computeBackoffDelay(attempt, baseDelayMs, maxDelayMs);
+    expect(Number.isFinite(raw)).toBe(true);
+    expect(raw).toBeLessThanOrEqual(maxDelayMs);
+
+    for (let i = 0; i < 100; i++) {
+      const jittered = jitterDelay(raw);
+      expect(Number.isFinite(jittered)).toBe(true);
+      expect(jittered).toBeGreaterThanOrEqual(0.75 * maxDelayMs);
+      expect(jittered).toBeLessThanOrEqual(1.25 * maxDelayMs);
     }
   });
 });

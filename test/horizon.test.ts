@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SoroStreamClient } from '../src/SoroStreamClient.js';
-import { HORIZON_URLS } from '../src/horizon.js';
+import { HORIZON_URLS, resolveHorizonUrl } from '../src/horizon.js';
 
 const CONTRACT_ID = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
 const ACCOUNT_ID = 'GAXXZ5XSL2VTQPGWB3LPU5273HSJXMK7VHLZTF2XKW65QFZVA3XKULQZ';
@@ -74,5 +74,29 @@ describe('Horizon URL configuration', () => {
           telemetry: false,
         }),
     ).toThrow(/Invalid Horizon URL/);
+  });
+
+  it('names the offending network when only one of multiple overrides is malformed', () => {
+    const overrides = {
+      testnet: 'https://horizon-testnet.stellar.org',
+      mainnet: 'javascript:alert(1)',
+    };
+
+    let thrown: unknown;
+    try {
+      resolveHorizonUrl('mainnet', overrides);
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).toBeInstanceOf(TypeError);
+    const message = (thrown as TypeError).message;
+    expect(message).toMatch(/Invalid Horizon URL/);
+    expect(message).toContain('mainnet');
+
+    // The valid network's override still resolves correctly.
+    expect(resolveHorizonUrl('testnet', overrides)).toBe(
+      'https://horizon-testnet.stellar.org',
+    );
   });
 });
