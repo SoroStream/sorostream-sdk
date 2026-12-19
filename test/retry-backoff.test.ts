@@ -176,6 +176,80 @@ describe('RetryBackoff', () => {
     expect((caught as Error).message).toContain('RPC request failed after 5 attempt');
     expect(fn).toHaveBeenCalledTimes(5);
   });
+
+  it('propagates a non-Error string thrown value through to the final rejection', async () => {
+    const { withRetry, SoroStreamRetryExhaustedError } = await import('../src/retry.js');
+
+    const thrown = 'boom';
+    const fn = vi.fn(async () => {
+      throw thrown;
+    });
+
+    // Deterministic jitter (midpoint of the ±25% window) so delays are predictable.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+
+    const promise = withRetry(fn, {
+      maxAttempts: 3,
+      baseDelayMs: 100,
+      maxDelayMs: 100_000,
+    });
+
+    // Attach a handler up front to avoid unhandled rejection warnings.
+    let caught: unknown;
+    promise.catch((err) => {
+      caught = err;
+    });
+
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(fn).toHaveBeenCalledTimes(3);
+    expect(caught).toBeInstanceOf(SoroStreamRetryExhaustedError);
+    const err = caught as InstanceType<typeof SoroStreamRetryExhaustedError>;
+    // The original non-Error thrown value must be preserved, not lost.
+    expect(err.cause).toBe(thrown);
+    expect(err.attempts.length).toBe(3);
+    for (const attempt of err.attempts) {
+      expect(attempt.error).toBe(thrown);
+    }
+  });
+
+  it('propagates a non-Error object thrown value through to the final rejection', async () => {
+    const { withRetry, SoroStreamRetryExhaustedError } = await import('../src/retry.js');
+
+    const thrown = { code: 'E_FAIL', detail: 'x' };
+    const fn = vi.fn(async () => {
+      throw thrown;
+    });
+
+    // Deterministic jitter (midpoint of the ±25% window) so delays are predictable.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+
+    const promise = withRetry(fn, {
+      maxAttempts: 3,
+      baseDelayMs: 100,
+      maxDelayMs: 100_000,
+    });
+
+    // Attach a handler up front to avoid unhandled rejection warnings.
+    let caught: unknown;
+    promise.catch((err) => {
+      caught = err;
+    });
+
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(fn).toHaveBeenCalledTimes(3);
+    expect(caught).toBeInstanceOf(SoroStreamRetryExhaustedError);
+    const err = caught as InstanceType<typeof SoroStreamRetryExhaustedError>;
+    // The original non-Error thrown value must be preserved, not lost.
+    expect(err.cause).toBe(thrown);
+    expect(err.attempts.length).toBe(3);
+    for (const attempt of err.attempts) {
+      expect(attempt.error).toBe(thrown);
+    }
+  });
 });
 
 describe('jitterDelay', () => {
