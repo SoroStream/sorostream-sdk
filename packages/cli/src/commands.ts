@@ -13,15 +13,23 @@ export interface GlobalOptions {
   output?: OutputFormat;
 }
 
-function createClient(options: GlobalOptions): SoroStreamClient {
+function createClientWithAdapter(options: GlobalOptions): {
+  client: SoroStreamClient;
+  adapter: ReturnType<typeof createKeypairAdapter>;
+} {
   const adapter = createKeypairAdapter(options.secret);
-  return new SoroStreamClient({
+  const client = new SoroStreamClient({
     network: options.network,
     contractId: options.contractId,
     walletAdapter: adapter,
     rpcUrl: options.rpc.length > 0 ? options.rpc[0] : undefined,
     transport: options.transport,
   });
+  return { client, adapter };
+}
+
+function createClient(options: GlobalOptions): SoroStreamClient {
+  return createClientWithAdapter(options).client;
 }
 
 export interface StreamCreateOptions extends GlobalOptions {
@@ -75,7 +83,9 @@ export async function resolveCreateParams(
 
   const duration = Number(durationStr);
   if (!Number.isFinite(duration) || duration <= 0) {
-    throw new Error(`stream create: invalid duration "${durationStr}"`);
+    throw new Error(
+      `stream create: invalid duration "${durationStr}" (must be a positive number of seconds)`,
+    );
   }
 
   return { recipient, token, amount, duration, autoRenew };
@@ -185,7 +195,7 @@ export async function cmdList(
     cursor?: string;
   },
 ): Promise<void> {
-  const client = createClient(opts);
+  const { client, adapter } = createClientWithAdapter(opts);
   let result: any = [];
 
   if (opts.sender) {
@@ -201,8 +211,7 @@ export async function cmdList(
       { activeOnly: opts.status === 'active' },
     );
   } else {
-    const keypairAdapter = createKeypairAdapter(opts.secret);
-    const publicKey = await keypairAdapter.getPublicKey();
+    const publicKey = await adapter.getPublicKey();
     result = await client.getStreamsBySender(
       publicKey,
       { limit: opts.limit, cursor: opts.cursor },
