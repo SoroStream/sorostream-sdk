@@ -135,6 +135,31 @@ describe('stream create — resolveCreateParams', () => {
       ),
     ).rejects.toThrow(/invalid duration/);
   });
+
+  it('rejects NaN-parsing and non-positive durations with the same clear error format', async () => {
+    const makeOptions = (duration: string) =>
+      baseOptions({
+        json: true,
+        recipient: RECIPIENT,
+        token: TOKEN,
+        amount: '100.50',
+        duration: duration as unknown as number,
+      });
+
+    const nanError = await resolveCreateParams(makeOptions('abc')).catch((e) => e as Error);
+    const zeroError = await resolveCreateParams(makeOptions('0')).catch((e) => e as Error);
+    const negativeError = await resolveCreateParams(makeOptions('-5')).catch((e) => e as Error);
+
+    for (const err of [nanError, zeroError, negativeError]) {
+      expect(err).toBeInstanceOf(Error);
+      expect(err.message).toMatch(/invalid duration/i);
+      expect(err.message).not.toContain('NaN');
+    }
+
+    // All three should share the same error message format.
+    expect(nanError.message).toBe(zeroError.message);
+    expect(nanError.message).toBe(negativeError.message);
+  });
 });
 
 describe('stream create — cmdStreamCreate', () => {
