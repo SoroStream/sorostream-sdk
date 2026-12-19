@@ -37,44 +37,26 @@ describe('encodeMemoHash', () => {
     for (const byte of val) expect(byte).toBe(7);
   });
 
-  it('pads short input to 32 bytes', () => {
-    const data = new Uint8Array([1, 2, 3]);
-    const memo = encodeMemoHash(data);
-    const value = memo.value as Uint8Array;
-    expect(value.length).toBe(32);
-    expect(value[0]).toBe(1);
-    expect(value[1]).toBe(2);
-    expect(value[2]).toBe(3);
-    // Remaining bytes should be zero
-    for (let i = 3; i < 32; i++) expect(value[i]).toBe(0);
+  it('throws SoroStreamMemoError for a 31-byte input', () => {
+    const data = new Uint8Array(31).fill(7);
+    expect(() => encodeMemoHash(data)).toThrow(SoroStreamMemoError);
   });
 
-  it('truncates long input to 32 bytes and warns', () => {
-    const data = new Uint8Array(40).fill(9);
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const memo = encodeMemoHash(data);
-    const value = memo.value as Uint8Array;
-    expect(value.length).toBe(32);
-    for (const byte of value) expect(byte).toBe(9);
-    expect(warnSpy).toHaveBeenCalled();
-    warnSpy.mockRestore();
-  });
-
-  it('accepts a plain Uint8Array', () => {
-    const data = new Uint8Array([1, 2, 3, 4]);
-    const memo = encodeMemoHash(data);
-    const value = memo.value as Uint8Array;
-    expect(value.length).toBe(32);
-    expect(value[0]).toBe(1);
-    expect(value[1]).toBe(2);
-    expect(value[2]).toBe(3);
-    expect(value[3]).toBe(4);
+  it('throws SoroStreamMemoError for a 33-byte input', () => {
+    const data = new Uint8Array(33).fill(7);
+    expect(() => encodeMemoHash(data)).toThrow(SoroStreamMemoError);
   });
 });
 
 describe('decodeMemo', () => {
   it('returns null for a no-memo transaction', () => {
     expect(decodeMemo(Memo.none())).toBeNull();
+  });
+
+  it('returns an empty string (not null) for an empty text memo', () => {
+    const decoded = decodeMemo(Memo.text(''));
+    expect(decoded).toBe('');
+    expect(decoded).not.toBeNull();
   });
 
   it('decodes a text memo', () => {
@@ -112,14 +94,12 @@ describe('decodeMemo', () => {
   });
 
   it('round-trips a memo produced by encodeMemoHash', () => {
-    const data = new Uint8Array([9, 9, 9]);
+    const data = new Uint8Array(32).fill(9);
     const memo = encodeMemoHash(data);
     const decoded = decodeMemo(memo) as Uint8Array;
     expect(decoded).toBeInstanceOf(Uint8Array);
-    // First 3 bytes should be 9
-    expect(decoded[0]).toBe(9);
-    expect(decoded[1]).toBe(9);
-    expect(decoded[2]).toBe(9);
+    expect(decoded.length).toBe(32);
+    for (const byte of decoded) expect(byte).toBe(9);
   });
 
   it('returns null via MemoNone constant match', () => {
