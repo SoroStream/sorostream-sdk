@@ -271,7 +271,10 @@ export async function createFreighterMobileAdapter(
   options: FreighterMobileOptions = {},
 ): Promise<WalletAdapter> {
   const timeoutMs = options.timeoutMs ?? 5000;
+  const network: Network = options.network ?? 'testnet';
 
+  // When no `checkBridge` is supplied, the bridge-availability check is skipped
+  // entirely and the adapter resolves with placeholder values (default path).
   if (options.checkBridge) {
     const bridgeAvailable = await Promise.race([
       options.checkBridge(),

@@ -75,6 +75,43 @@ describe('Horizon URL configuration', () => {
         }),
     ).toThrow(/Invalid Horizon URL/);
   });
+
+  it('rejects non-loopback http:// Horizon URL overrides', () => {
+    expect(
+      () =>
+        new SoroStreamClient({
+          contractId: CONTRACT_ID,
+          network: 'testnet',
+          horizonUrls: { testnet: 'http://regional.example/horizon/' },
+          skipPeerCheck: true,
+          telemetry: false,
+        }),
+    ).toThrow(/Invalid Horizon URL/);
+  });
+
+  it('accepts loopback http:// Horizon URL overrides', () => {
+    for (const url of ['http://localhost:8000', 'http://127.0.0.1:8000']) {
+      const client = new SoroStreamClient({
+        contractId: CONTRACT_ID,
+        network: 'testnet',
+        horizonUrls: { testnet: url },
+        skipPeerCheck: true,
+        telemetry: false,
+      });
+      client.destroy();
+    }
+  });
+
+  it('accepts https:// Horizon URL overrides', () => {
+    const client = new SoroStreamClient({
+      contractId: CONTRACT_ID,
+      network: 'testnet',
+      horizonUrls: { testnet: 'https://regional.example/horizon/' },
+      skipPeerCheck: true,
+      telemetry: false,
+    });
+    client.destroy();
+  });
 });
 
 describe('assertValidHorizonUrl', () => {

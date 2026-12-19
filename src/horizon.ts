@@ -118,6 +118,12 @@ export function assertValidHorizonUrl(horizonUrl: string): string {
   return url.href.replace(/\/+$/, '');
 }
 
+/** Returns true when the hostname refers to a loopback address. */
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1';
+}
+
 /**
  * Resolves the Horizon base URL for a network, applying any configured
  * overrides on top of the built-in defaults (issue #692).
