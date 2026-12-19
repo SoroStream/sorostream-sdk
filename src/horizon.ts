@@ -71,7 +71,26 @@ export interface TransactionHistoryOptions {
   horizonUrl?: string;
 }
 
-/** Validates and normalizes an HTTP(S) Horizon base URL. */
+/**
+ * Validates and normalizes an HTTP(S) Horizon base URL.
+ *
+ * **What is rejected:**
+ * - Non-HTTP(S) schemes (`ftp://`, `javascript:`, etc.)
+ * - Embedded credentials (`user:pass@host`)
+ * - Query strings (`?foo=bar`)
+ * - Hash fragments (`#section`)
+ *
+ * **What is intentionally allowed:**
+ * - A non-root path suffix (e.g. `https://proxy.example.com/horizon`).
+ *   This supports reverse-proxy deployments where Horizon is mounted under
+ *   a sub-path rather than at the root.  The path is preserved in the
+ *   returned URL and used as the base for every Horizon request.
+ *
+ * @param horizonUrl - The Horizon base URL string to validate.
+ * @returns The validated, trailing-slash-stripped URL string.
+ * @throws {TypeError} If the URL is not a valid HTTP(S) URL or contains
+ *   credentials, a query string, or a hash fragment.
+ */
 export function assertValidHorizonUrl(horizonUrl: string): string {
   let url: URL;
   try {
@@ -92,7 +111,17 @@ export function assertValidHorizonUrl(horizonUrl: string): string {
     );
   }
 
+  // A non-root path is intentionally accepted: operators running Horizon behind
+  // a reverse proxy at a sub-path (e.g. /horizon) need the path to be part of
+  // the base URL.  Trailing slashes are stripped so that callers can safely
+  // append "/accounts/..." without producing a double slash.
   return url.href.replace(/\/+$/, '');
+}
+
+/** Returns true when the hostname refers to a loopback address. */
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1';
 }
 
 /**

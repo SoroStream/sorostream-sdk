@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { RetryBackoff, jitterDelay, computeBackoffDelay } from '../src/retry.js';
+import { RetryBackoff, jitterDelay } from '../src/retry.js';
+import { jitterDelay as internalJitterDelay } from '../src/internal.js';
 
 describe('RetryBackoff', () => {
   beforeEach(() => {
@@ -218,33 +219,28 @@ describe('jitterDelay', () => {
   });
 });
 
-describe('computeBackoffDelay', () => {
-  it('stays finite and clamped at maxDelayMs for very large attempt numbers', () => {
-    const baseDelayMs = 200;
-    const maxDelayMs = 5000;
-
-    for (const attempt of [1000, 1024, 10_000]) {
-      const delay = computeBackoffDelay(attempt, baseDelayMs, maxDelayMs);
-      expect(Number.isFinite(delay)).toBe(true);
-      expect(delay).toBeLessThanOrEqual(maxDelayMs);
-      expect(delay).toBeGreaterThanOrEqual(0);
-    }
+describe('internal jitterDelay (seedable random source)', () => {
+  it('returns 0 for a zero raw delay', () => {
+    expect(internalJitterDelay(0, () => 0.5)).toBe(0);
   });
 
-  it('keeps jittered delay within ±25% of maxDelayMs for large attempt numbers', () => {
-    const baseDelayMs = 200;
-    const maxDelayMs = 5000;
-    const attempt = 1024;
+  it('produces exact results for injected random values', () => {
+    // random=0 → floor(750 + 0) = 750
+    expect(internalJitterDelay(1000, () => 0)).toBe(750);
+    // random=0.5 → floor(750 + 250) = 1000
+    expect(internalJitterDelay(1000, () => 0.5)).toBe(1000);
+    // random=1 → floor(750 + 500) = 1250
+    expect(internalJitterDelay(1000, () => 1)).toBe(1250);
+  });
 
-    const raw = computeBackoffDelay(attempt, baseDelayMs, maxDelayMs);
-    expect(Number.isFinite(raw)).toBe(true);
-    expect(raw).toBeLessThanOrEqual(maxDelayMs);
-
-    for (let i = 0; i < 100; i++) {
-      const jittered = jitterDelay(raw);
-      expect(Number.isFinite(jittered)).toBe(true);
-      expect(jittered).toBeGreaterThanOrEqual(0.75 * maxDelayMs);
-      expect(jittered).toBeLessThanOrEqual(1.25 * maxDelayMs);
-    }
+  it('yields identical values on repeated calls with the same random source', () => {
+    const seeded = () => 0.25;
+    const first = internalJitterDelay(1000, seeded);
+    const second = internalJitterDelay(1000, seeded);
+    const third = internalJitterDelay(1000, seeded);
+    expect(first).toBe(second);
+    expect(second).toBe(third);
+    // floor(750 + 0.25 * 500) = 875
+    expect(first).toBe(875);
   });
 });

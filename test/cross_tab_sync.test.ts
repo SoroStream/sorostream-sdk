@@ -506,3 +506,28 @@ describe('compareTabMessages (issue #683)', () => {
     expect(m1.seq).toBe(m0.seq + 1);
   });
 });
+
+describe('CrossTabSync without BroadcastChannel support (#1084)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('stays inactive instead of throwing when the constructor throws', () => {
+    vi.stubGlobal(
+      'BroadcastChannel',
+      class {
+        constructor() {
+          throw new Error('BroadcastChannel is not supported');
+        }
+      },
+    );
+    const onMessage = vi.fn();
+
+    const relay = new CrossTabSync({ channelName: 'unsupported', onMessage });
+
+    expect(relay.active).toBe(false);
+    expect(relay.broadcast('stream.created', { id: 1 })).toBe(false);
+    expect(() => relay.destroy()).not.toThrow();
+    expect(onMessage).not.toHaveBeenCalled();
+  });
+});
