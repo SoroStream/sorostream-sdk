@@ -158,4 +158,47 @@ describe('useSoroStreamClient (#801)', () => {
       app.use(SoroStreamPlugin, { client: undefined as unknown as SoroStreamClient }),
     ).toThrow(/client.*required/i);
   });
+
+  it('SoroStreamPlugin.install throws when the options object itself is omitted (#1027)', () => {
+    const app = createApp({ setup: () => () => h('div') });
+    expect(() => app.use(SoroStreamPlugin)).toThrow(/client.*required/i);
+  });
+
+  it('useSoroStreamClient throws its own plugin-specific error outside an installed component tree (#1027)', () => {
+    // Calling the composable directly (outside any component setup) must
+    // surface the plugin-specific error rather than a generic failure.
+    expect(() => useSoroStreamClient()).toThrow(/SoroStreamPlugin/i);
+    expect(() => useSoroStreamClient()).toThrow(/useSoroStreamClient/i);
+  });
+});
+
+describe('SoroStreamPlugin duplicate installation (#1028)', () => {
+  it('resolves the most recently provided client when installed twice on the same app', () => {
+    // Vue's provide/inject semantics mean the most recent provide for a given
+    // key wins. SoroStreamPlugin.install() intentionally has no duplicate-install
+    // guard, so installing it twice with two different clients results in the
+    // second client being injected. This test verifies and documents that
+    // behavior rather than assuming it.
+    const clientA = makeMockClient();
+    const clientB = makeMockClient();
+    let resolvedClient: SoroStreamClient | null = null;
+
+    const TestComponent = defineComponent({
+      setup() {
+        resolvedClient = useSoroStreamClient();
+        return () => h('div');
+      },
+    });
+
+    const app = createApp(TestComponent);
+    app.use(SoroStreamPlugin, { client: clientA });
+    app.use(SoroStreamPlugin, { client: clientB });
+
+    const div = document.createElement('div');
+    app.mount(div);
+    app.unmount();
+
+    expect(resolvedClient).toBe(clientB);
+    expect(resolvedClient).not.toBe(clientA);
+  });
 });
