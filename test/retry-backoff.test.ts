@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { RetryBackoff, jitterDelay } from '../src/retry.js';
+import { jitterDelay as internalJitterDelay } from '../src/internal.js';
 
 describe('RetryBackoff', () => {
   beforeEach(() => {
@@ -215,5 +216,31 @@ describe('jitterDelay', () => {
     } finally {
       randomSpy2.mockRestore();
     }
+  });
+});
+
+describe('internal jitterDelay (seedable random source)', () => {
+  it('returns 0 for a zero raw delay', () => {
+    expect(internalJitterDelay(0, () => 0.5)).toBe(0);
+  });
+
+  it('produces exact results for injected random values', () => {
+    // random=0 → floor(750 + 0) = 750
+    expect(internalJitterDelay(1000, () => 0)).toBe(750);
+    // random=0.5 → floor(750 + 250) = 1000
+    expect(internalJitterDelay(1000, () => 0.5)).toBe(1000);
+    // random=1 → floor(750 + 500) = 1250
+    expect(internalJitterDelay(1000, () => 1)).toBe(1250);
+  });
+
+  it('yields identical values on repeated calls with the same random source', () => {
+    const seeded = () => 0.25;
+    const first = internalJitterDelay(1000, seeded);
+    const second = internalJitterDelay(1000, seeded);
+    const third = internalJitterDelay(1000, seeded);
+    expect(first).toBe(second);
+    expect(second).toBe(third);
+    // floor(750 + 0.25 * 500) = 875
+    expect(first).toBe(875);
   });
 });
