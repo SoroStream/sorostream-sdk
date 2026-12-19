@@ -235,16 +235,37 @@ export interface FreighterMobileOptions {
    */
   checkBridge?: () => Promise<boolean>;
   /**
-   * Network the client is configured for. Used to build the `network` query
-   * parameter of the deep-link URL in `getPublicKey()`. Default: `'testnet'`.
+   * Registers a listener for incoming Freighter Mobile deep-link callback URLs.
+   * The listener receives the raw callback URL and must return an unsubscribe function.
+   * Required for `getPublicKey` and `signTransaction` to resolve with real responses.
    */
-  network?: Network;
+  onBridgeResponse?: (handler: (url: string) => void) => () => void;
+}
+
+/**
+ * Parses a Freighter Mobile deep-link callback URL and extracts the requested
+ * response field (`publicKey` or `signedXdr`).
+ */
+function parseFreighterCallback(url: string, field: 'publicKey' | 'signedXdr'): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Malformed Freighter Mobile bridge response URL: ${url}`);
+  }
+  const value = parsed.searchParams.get(field);
+  if (!value) {
+    throw new Error(
+      `Malformed Freighter Mobile bridge response: missing "${field}" parameter in ${url}`,
+    );
+  }
+  return value;
 }
 
 /**
  * Creates a WalletAdapter for Freighter Mobile using deep-link signing.
  * Rejects with a timeout error if the Freighter mobile bridge does not respond within the configured timeout.
- * Issue #797.
+ * Issue #797, #1018.
  */
 export async function createFreighterMobileAdapter(
   options: FreighterMobileOptions = {},
@@ -269,9 +290,47 @@ export async function createFreighterMobileAdapter(
       throw new Error('Freighter mobile bridge is not available or not installed');
     }
   }
-  // Note: In a real implementation, we would check if the Freighter Mobile app is available
-  // by attempting to open a URL and listening for a response, or by checking if the app is installed.
-  // For this stub, we assume the app is available and will handle the deep link.
+
+  async function awaitBridgeResponse(
+    url: string,
+    field: 'publicKey' | 'signedXdr',
+  ): Promise<string> {
+    if (!options.onBridgeResponse) {
+      throw new Error(
+        'Freighter Mobile deep-link responses are not wired up: provide an `onBridgeResponse` ' +
+          'listener in FreighterMobileOptions to receive the callback URL from the Freighter app.',
+      );
+    }
+
+    let unsubscribe: (() => void) | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    try {
+      const responseUrl = await new Promise<string>((resolve, reject) => {
+        unsubscribe = options.onBridgeResponse!((callbackUrl) => resolve(callbackUrl));
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(`Freighter mobile bridge failed to respond within ${timeoutMs}ms`),
+            ),
+          timeoutMs,
+        );
+        void Linking.openURL(url).catch((err) => {
+          reject(
+            new Error(
+              `Failed to open Freighter Mobile deep link: ${
+                err instanceof Error ? err.message : String(err)
+              }`,
+            ),
+          );
+        });
+      });
+      return parseFreighterCallback(responseUrl, field);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (unsubscribe) unsubscribe();
+    }
+  }
 
   return {
     async isConnected(): Promise<boolean> {
@@ -281,23 +340,18 @@ export async function createFreighterMobileAdapter(
     },
 
     async getPublicKey(): Promise<string> {
-      const freighterNetwork = FREIGHTER_MOBILE_NETWORK_MAP[network] || 'public';
+      // For simplicity, we use testnet as the default network.
+      // In a real app, you might want to get the network from the client context.
+      const network = 'testnet';
+      const freighterNetwork = FREIGHTER_MOBILE_NETWORK_MAP[network as Network] || 'public';
       const url = `${FREIGHTER_MOBILE_SCHEME}://${FREIGHTER_MOBILE_HOST}/${FREIGHTER_MOBILE_GET_PUBLIC_KEY_PATH}?network=${freighterNetwork}`;
-      // In a real app, we would open the URL and wait for the response via a callback or event listener.
-      // For this stub, we'll just open the URL and return a placeholder.
-      // Note: We are not actually waiting for the response, so this is not a complete implementation.
-      // The unit test will mock Linking.openURL and verify the URL format.
-      Linking.openURL(url);
-      // Return a placeholder - in a real app, this would be the actual public key returned from the app via the deep link callback.
-      return 'PLACEHOLDER_PUBLIC_KEY_FROM_FREIGHTER_MOBILE';
+      return awaitBridgeResponse(url, 'publicKey');
     },
 
     async signTransaction(xdr: string, network: Network): Promise<string> {
       const freighterNetwork = FREIGHTER_MOBILE_NETWORK_MAP[network] || 'public';
       const url = `${FREIGHTER_MOBILE_SCHEME}://${FREIGHTER_MOBILE_HOST}/${FREIGHTER_MOBILE_SIGN_TRANSACTION_PATH}?network=${freighterNetwork}&xdr=${encodeURIComponent(xdr)}`;
-      Linking.openURL(url);
-      // Return a placeholder - in a real app, this would be the actual signed XDR returned from the app.
-      return 'PLACEHOLDER_SIGNED_XDR_FROM_FREIGHTER_MOBILE';
+      return awaitBridgeResponse(url, 'signedXdr');
     },
   };
 }

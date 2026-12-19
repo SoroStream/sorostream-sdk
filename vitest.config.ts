@@ -12,6 +12,7 @@ export default defineConfig({
       // `@sorostream/sdk/graphql`) without a build step.
       '@sorostream/sdk/sandbox': resolve('./src/sandbox.ts'),
       '@sorostream/sdk/graphql': resolve('./src/graphql.ts'),
+      '@sorostream/sdk/address-book': resolve('./src/address-book.ts'),
       // Resolve the workspace package to its TypeScript source so tests that
       // import from '@sorostream/sdk' work without a build step.
       '@sorostream/sdk': resolve('./src/index.ts'),

@@ -61,7 +61,8 @@ export { SanitizingLogger, NoopLogger, ConsoleLogger, NamespacedLogger, createLo
 export type { Logger, LogLevel, CreateLoggerOptions } from './logger.js';
 export { StreamStateMachine, InvalidStateTransitionError } from './state-machine.js';
 export type { StreamState, StreamAction } from './state-machine.js';
-export { AlbedoWalletAdapter, createAlbedoWalletAdapter, createAlbedoAdapter, LobstrWalletAdapter, createLobstrWalletAdapter, createLobstrAdapter, LedgerWalletAdapter, createLedgerWalletAdapter, createLedgerAdapter, } from './wallet.js';
+export { createFreighterAdapter, connectWallet, createMultisigAdapter, createClaimDelegateAdapter, KmsWalletAdapter, createKmsWalletAdapter, createKmsAdapter, createWalletConnectV2Adapter, createXDEFIAdapter, AlbedoWalletAdapter, createAlbedoWalletAdapter, createAlbedoAdapter, LobstrWalletAdapter, createLobstrWalletAdapter, createLobstrAdapter, LedgerWalletAdapter, createLedgerWalletAdapter, createLedgerAdapter, createHardwareWalletAdapter, } from './wallet.js';
+export type { ClaimDelegateConfig, WalletConnectV2AdapterConfig, HardwareWalletDevice, HardwareWalletAdapterConfig, } from './wallet.js';
 export type { AlbedoWalletAdapterConfig, LobstrWalletAdapterConfig, LedgerWalletAdapterConfig, RequestOptions, } from './types.js';
 export { PluginRegistry } from './pluginRegistry.js';
 export { getPortfolioStats } from './portfolioAnalytics.js';

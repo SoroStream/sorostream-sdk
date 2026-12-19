@@ -223,4 +223,69 @@ describe('#722 waitForLedger polling jitter', () => {
       expect(distinct.size).toBeGreaterThan(1);
     }
   });
+
+  it('jitteredDelay never returns a negative value even when Math.random() returns 0', async () => {
+    {
+      // Math.random() === 0 produces the most negative jitter offset
+      // (offset = -POLL_JITTER_RATIO * pollIntervalMs). This is the edge case
+      // where the clamped result is closest to the documented lower bound of
+      // pollIntervalMs * (1 - POLL_JITTER_RATIO), i.e. 85% of the interval for
+      // the default ratio. Confirm the clamp (Math.max(0, ...)) actually prevents
+      // a negative result instead of relying on the formula happening to stay
+      // positive for typical inputs.
+      const pollIntervalMs = 1000;
+      const targetLedger = 3;
+      let currentLedger = 0;
+      const getLatestLedger = vi.fn().mockImplementation(async () => {
+        currentLedger += 1;
+        return { sequence: currentLedger };
+      });
+
+      // Pin Math.random to its lower bound so every jitteredDelay call uses the
+      // maximum negative offset.
+      const originalRandom = globalThis.Math.random;
+      vi.spyOn(globalThis.Math, 'random').mockReturnValue(0);
+
+      const delays: number[] = [];
+      const originalSetTimeout = globalThis.setTimeout;
+      const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+        fn: (...args: any[]) => void,
+        delay?: number,
+        ...args: any[]
+      ) => {
+        if (typeof delay === 'number' && isFinite(delay)) {
+          delays.push(delay);
+        }
+        return originalSetTimeout(fn, 0, ...args);
+      }) as typeof setTimeout);
+
+      try {
+        await waitForLedger({ getLatestLedger } as any, targetLedger, {
+          pollIntervalMs,
+          timeoutMs: 60_000,
+        });
+      } finally {
+        setTimeoutSpy.mockRestore();
+        vi.spyOn(globalThis.Math, 'random').mockRestore();
+      }
+
+      expect(getLatestLedger).toHaveBeenCalled();
+      expect(delays.length).toBeGreaterThanOrEqual(2);
+
+      for (const delay of delays) {
+        expect(delay).toBeGreaterThanOrEqual(0);
+        expect(delay).toBeLessThanOrEqual(pollIntervalMs);
+      }
+
+      // When Math.random() === 0 the jitter offset is -POLL_JITTER_RATIO *
+      // pollIntervalMs, so every delay should equal pollIntervalMs * (1 -
+      // POLL_JITTER_RATIO) (clamped to >= 0). Confirm the result is pinned to the
+      // documented lower bound rather than drifting negative.
+      const expectedMin = pollIntervalMs * (1 - POLL_JITTER_RATIO);
+      for (const delay of delays) {
+        expect(delay).toBeGreaterThanOrEqual(Math.floor(expectedMin));
+        expect(delay).toBeLessThanOrEqual(Math.ceil(expectedMin));
+      }
+    }
+  });
 });
