@@ -75,6 +75,7 @@
     "test": "vitest run",
     "test:types": "tsc --noEmit",
     "test:treeshake": "npm run build && vitest run test/tree_shaking.test.ts",
+    "test:exports": "npm run build && vitest run test/address_book_exports.test.ts",
     "test:watch": "vitest",
     "test:fuzz": "FC_SEED=588 vitest run test/contract_encoders_fuzz.test.ts",
     "test:snapshots:update": "vitest run -u test/scval-snapshots.test.ts",
