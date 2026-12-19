@@ -56,15 +56,16 @@ export function encodeMemo(text: string): Memo<MemoType.Text> {
 }
 
 /**
- * Encodes binary data as a Stellar transaction hash memo. Hash memos are
- * always exactly 32 bytes: shorter inputs are zero-padded, longer inputs
- * are truncated (with a warning) to fit.
+ * Encodes binary data as a Stellar transaction hash memo. Hash memos must be
+ * exactly 32 bytes per the XDR spec; any other length throws a clear, typed
+ * error rather than relying on the underlying `Memo` constructor.
  *
  * Issue #406: Accepts a `Uint8Array` (not Node.js `Buffer`) and converts to
  * a hex string before passing to `Memo.hash()`. This is compatible with
  * Cloudflare Workers and any other non-Node.js runtime.
  *
- * @param data - The bytes to encode as a hash memo.
+ * @param data - The bytes to encode as a hash memo (must be exactly 32 bytes).
+ * @throws {SoroStreamMemoError} If `data` is not exactly 32 bytes.
  *
  * @example
  * ```ts
@@ -72,16 +73,14 @@ export function encodeMemo(text: string): Memo<MemoType.Text> {
  * ```
  */
 export function encodeMemoHash(data: Uint8Array): Memo<MemoType.Hash> {
-  if (data.length > HASH_MEMO_BYTES) {
-    console.warn(
-      `encodeMemoHash: input is ${data.length} bytes, truncating to ${HASH_MEMO_BYTES} bytes`,
+  if (data.length !== HASH_MEMO_BYTES) {
+    throw new SoroStreamMemoError(
+      `Hash memo must be exactly ${HASH_MEMO_BYTES} bytes (got ${data.length} bytes)`,
     );
   }
-  const padded = new Uint8Array(HASH_MEMO_BYTES);
-  padded.set(data.subarray(0, Math.min(data.length, HASH_MEMO_BYTES)), 0);
   // Stellar SDK's Memo.hash accepts a 64-char lowercase hex string in all
   // environments (including Cloudflare Workers where Buffer is unavailable).
-  return Memo.hash(uint8ArrayToHex(padded));
+  return Memo.hash(uint8ArrayToHex(data));
 }
 
 /**

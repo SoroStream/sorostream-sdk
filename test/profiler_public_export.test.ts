@@ -64,4 +64,27 @@ describe('Issue #758: profiler exports reachable via public entry point', () => 
     };
     expect(config.network).toBe('testnet');
   });
+
+  it('Issue #1036: batchProfile([]) returns a well-formed empty report', async () => {
+    const validContractId = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
+    const validPublicKey = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
+    const profiler = new GasProfiler({
+      network: 'testnet',
+      contractId: validContractId,
+      publicKey: validPublicKey,
+    });
+
+    const report = await profiler.batchProfile([]);
+
+    expect(report).toBeDefined();
+    expect(report.profiles).toEqual([]);
+    expect(report.summary).toEqual({
+      totalCpuInstructions: 0n,
+      totalMinFee: 0n,
+      totalLedgerReads: 0,
+      totalLedgerWrites: 0,
+      averageCpuInstructions: 0n,
+      averageMinFee: 0n,
+    });
+  });
 });
