@@ -20,6 +20,7 @@
  * ```
  */
 
+import type { PaginatedEvents } from './indexer.js';
 import type {
   BatchCancelResult,
   CancelStreamParams,
@@ -115,7 +116,19 @@ export class MockSoroStreamClient {
     });
   }
 
+  private readonly history: StreamEvent[] = [];
+
+  /**
+   * Events recorded for a stream, oldest first: the same order the
+   * indexer-backed client returns them in (ascending ledger) (#1077).
+   */
+  async getStreamHistory(streamId: string): Promise<PaginatedEvents> {
+    const events = this.history.filter((e) => e.streamId === streamId);
+    return { events, cursor: '', hasMore: false, latestLedger: 0 };
+  }
+
   private emit(event: StreamEvent): void {
+    this.history.push(event);
     for (const listener of this.listeners.values()) {
       if (listener.filter(event)) listener.callback(event);
     }
