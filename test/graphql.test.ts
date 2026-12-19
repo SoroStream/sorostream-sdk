@@ -108,6 +108,36 @@ describe('toStreamDelegationResolverResult', () => {
       delegationHistory: [],
     });
   });
+
+  it('returns explicit null/empty delegation fields for a stream that was never delegated', () => {
+    const result = toStreamDelegationResolverResult(undefined, []);
+
+    expect(result).toEqual({
+      currentDelegate: null,
+      delegationHistory: [],
+    });
+    // Delegation-specific fields must be explicitly null/empty, never undefined.
+    expect(result.currentDelegate).toBeNull();
+    expect(result.currentDelegate).not.toBeUndefined();
+    expect(Array.isArray(result.delegationHistory)).toBe(true);
+    expect(result.delegationHistory).toEqual([]);
+    expect(result.delegationHistory).not.toBeUndefined();
+  });
+
+  it('stays consistent with toStreamResolverResult for non-delegated fields', () => {
+    const streamResult = toStreamResolverResult(sampleStream);
+    const delegationResult = toStreamDelegationResolverResult(undefined, []);
+
+    // The base resolver result carries no delegation-specific fields at all.
+    expect('currentDelegate' in streamResult).toBe(false);
+    expect('delegationHistory' in streamResult).toBe(false);
+    expect(Object.values(streamResult)).not.toContain(undefined);
+
+    // The delegation result's fields are always defined (null or array).
+    expect(delegationResult.currentDelegate).toBeNull();
+    expect(delegationResult.delegationHistory).toEqual([]);
+    expect(Object.values(delegationResult)).not.toContain(undefined);
+  });
 });
 
 describe('resolver return types execute against a real GraphQL schema', () => {

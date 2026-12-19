@@ -222,4 +222,97 @@ describe('waitForLedger – timeoutMs boundary (#730)', () => {
 
     await expect(promise).rejects.toThrow(/waitForLedger: timed out after 100ms/);
   });
+
+  // ── Scenario 6 – slow getLatestLedger overshoots the deadline (#1023) ──────
+
+  it('rejects with a timeout error even when a slow getLatestLedger call overshoots the deadline', async () => {
+    /*
+     * Characterizes issue #1023: waitForLedger only checks `remaining <= 0`
+     * *after* getLatestLedger resolves.  A getLatestLedger call that itself
+     * takes longer than the remaining budget therefore pushes the effective
+     * wait past timeoutMs before the timeout error is thrown.
+     *
+     * Setup:
+     *   timeoutMs      = 1 000 ms
+     *   pollIntervalMs =   500 ms
+     *
+     * Timeline (virtual):
+     *   t=0    : poll #1 resolves immediately with sequence 0 (below target 10)
+     *   t=500  : poll #2 is issued, but the mock only resolves it after a
+     *            2 000 ms virtual delay → resolves at t=2 500 ms
+     *   t=2500 : remaining is now negative, so the timeout error is thrown.
+     */
+    const timeoutMs = 1_000;
+    const pollIntervalMs = 500;
+    const targetSequence = 10;
+    const startMs = Date.now();
+
+    let callCount = 0;
+    const server = {
+      getLatestLedger: vi.fn().mockImplementation(async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return { sequence: 0 };
+        }
+        // Second call is deliberately slow: 2 000 ms of virtual time.
+        await new Promise<void>((resolve) => setTimeout(resolve, 2_000));
+        return { sequence: 0 };
+      }),
+    };
+
+    const promise = waitForLedger(server, targetSequence, {
+      timeoutMs,
+      pollIntervalMs,
+    });
+    // Suppress unhandled rejection warning while we drive the test.
+    promise.catch(() => {});
+
+    // Drive virtual time far enough for the slow second call to resolve.
+    await vi.advanceTimersByTimeAsync(timeoutMs + 2_000);
+
+    await expect(promise).rejects.toThrow(
+      /waitForLedger: timed out after 1000ms waiting for ledger 10/,
+    );
+
+    // Document the overshoot: the effective wait exceeded timeoutMs because
+    // the deadline check only runs after getLatestLedger resolves.
+    const elapsedMs = Date.now() - startMs;
+    expect(elapsedMs).toBeGreaterThan(timeoutMs);
+    expect(server.getLatestLedger).toHaveBeenCalledTimes(2);
+  });
+
+  // ── Scenario 7 – abort while getLatestLedger RPC is in flight (#1024) ──────
+
+  it('rejects with AbortError when aborted while getLatestLedger is still pending', async () => {
+    /*
+     * Issue #1024: aborting while the getLatestLedger RPC promise itself is
+     * in flight must reject with AbortError rather than resolving with the
+     * (stale) ledger value once the RPC eventually settles.
+     */
+    const controller = new AbortController();
+    let resolveRequest!: (value: { sequence: number }) => void;
+    const server = {
+      getLatestLedger: vi.fn(
+        () => new Promise<{ sequence: number }>((resolve) => (resolveRequest = resolve)),
+      ),
+    };
+
+    const promise = waitForLedger(server, 99, {
+      timeoutMs: 5_000,
+      pollIntervalMs: 500,
+      signal: controller.signal,
+    });
+    const rejection = expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+
+    // Abort while the RPC promise is still pending.
+    controller.abort();
+    await rejection;
+
+    // Resolving the stale RPC afterwards must not resolve the waitForLedger promise.
+    resolveRequest({ sequence: 99 });
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+    expect(server.getLatestLedger).toHaveBeenCalledTimes(1);
+  });
 });

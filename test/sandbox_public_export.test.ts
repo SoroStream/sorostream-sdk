@@ -63,6 +63,23 @@ describe('Issue #761: sandbox module reachable via @sorostream/sdk/sandbox', () 
     );
   });
 
+  it('Issue #1032: SandboxUnexpectedCallError message names the exact unexpected method', async () => {
+    const sandbox = new SoroStreamSandbox({}, { defaultBehavior: 'error' });
+
+    let caught: unknown;
+    try {
+      await sandbox.getClaimable(STREAM_ID);
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(SandboxUnexpectedCallError);
+    const message = (caught as Error).message;
+    expect(message).toContain('getClaimable');
+    // Not just a generic message — the offending method name must be present.
+    expect(message).not.toBe('Unexpected sandbox call');
+  });
+
   it('createStream scenario emits no error and returns the registered result', async () => {
     const sandbox = new SoroStreamSandbox({
       createStream: async () => ({ streamId: 'mock-42', txHash: '0xabc' }),
