@@ -11,6 +11,11 @@ interface UseClaimableResult {
  * React hook for fetching the claimable amount of a stream.
  * Polls every `pollInterval` milliseconds (defaults to 30_000).
  *
+ * Both the success and error paths schedule the next poll with the same fixed
+ * `pollInterval` (no backoff and no accelerated retry on failure). When talking
+ * to rate-limited RPC endpoints, choose `pollInterval` with persistent-failure
+ * retry frequency in mind.
+ *
  * @param client - A connected `SoroStreamClient` instance.
  * @param streamId - The stream ID to check.
  * @param pollInterval - Polling interval in ms (default 30_000).
