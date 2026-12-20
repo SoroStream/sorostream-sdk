@@ -88,6 +88,9 @@ export class StreamStateMachine {
       case 'transfer':
       case 'split':
         return 'Active';
+      // Defensive/unreachable: assertValidTransition above already throws for any
+      // action not permitted by TRANSITION_RULES for the current state, and every
+      // permitted action is handled explicitly by the cases above (issue #1051).
       default:
         return currentState;
     }
