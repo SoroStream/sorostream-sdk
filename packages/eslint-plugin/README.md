@@ -50,9 +50,9 @@ export default [
 
 ## Rules
 
-### `require-claimable-before-withdraw` (fixable)
+### `require-claimable-before-withdraw`
 
-Warns when `withdraw` is called without a preceding `getClaimable` call in the same function scope. Calling `withdraw` blind risks a wasteful zero-amount transaction.
+*(Auto-fixable)* Warns when `withdraw` is called without a preceding `getClaimable` call in the same function scope. Calling `withdraw` blind risks a wasteful zero-amount transaction.
 
 > **Note:** `no-withdraw-without-claimable-check` is a deprecated alias without auto-fix; prefer `require-claimable-before-withdraw`.
 
@@ -146,3 +146,19 @@ await client.updateFlowRate({
 const rate = calculateFlowRate(toStroops("100"), 3600);
 await client.updateFlowRate({ streamId: "123", newFlowRate: rate });
 ```
+
+### `no-secret-key-exposure`
+
+Disallows hardcoded Stellar secret keys (`S` + 55 base32 characters) in source files and flags logging calls that may expose secret key variables.
+
+```js
+// ❌ Incorrect
+const secret = "SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN";
+
+// ✅ Correct
+const secret = process.env.STELLAR_SECRET_KEY;
+```
+
+### `no-withdraw-without-claimable-check`
+
+Deprecated legacy rule without auto-fix that disallows calling `withdraw` without a preceding `getClaimable` check in the same scope. Prefer [`require-claimable-before-withdraw`](#require-claimable-before-withdraw).
