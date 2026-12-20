@@ -1,14 +1,62 @@
-import { SoroStreamClient, toStroops, formatUSDC, assertStellarAddress } from '@sorostream/sdk';
+import {
+  SoroStreamClient,
+  toStroops,
+  formatUSDC,
+  assertStellarAddress,
+  type RpcTransportAdapter,
+} from '@sorostream/sdk';
 import { createKeypairAdapter } from './wallet.js';
 import * as readline from 'node:readline';
 import { printOutput, type OutputFormat } from './output.js';
+
+const REQUIRED_TRANSPORT_METHODS = [
+  'getAccount',
+  'getHealth',
+  'getLatestLedger',
+  'getTransaction',
+  'simulateTransaction',
+  'prepareTransaction',
+  'sendTransaction',
+  'getEvents',
+] as const satisfies ReadonlyArray<keyof RpcTransportAdapter>;
+
+/**
+ * Validates that a custom CLI `transport` option implements the required
+ * {@link RpcTransportAdapter} surface so malformed transports fail early with
+ * an actionable error instead of deep inside the first RPC call.
+ */
+export function assertValidRpcTransport(
+  transport: unknown,
+): asserts transport is RpcTransportAdapter {
+  if (typeof transport !== 'object' || transport === null) {
+    throw new TypeError(
+      `Invalid transport option: expected an RpcTransportAdapter object, received ${
+        transport === null ? 'null' : typeof transport
+      }`,
+    );
+  }
+
+  const candidate = transport as Record<string, unknown>;
+  const missing = REQUIRED_TRANSPORT_METHODS.filter(
+    (method) => typeof candidate[method] !== 'function',
+  );
+  if (missing.length > 0) {
+    throw new TypeError(
+      `Invalid transport option: missing required RpcTransportAdapter method(s): ${missing.join(', ')}`,
+    );
+  }
+
+  if (candidate.init !== undefined && typeof candidate.init !== 'function') {
+    throw new TypeError('Invalid transport option: optional init hook must be a function');
+  }
+}
 
 export interface GlobalOptions {
   network: 'mainnet' | 'testnet' | 'futurenet';
   contractId: string;
   rpc: string[];
   secret: string;
-  transport?: any;
+  transport?: RpcTransportAdapter;
   /** Output format for command results (default: json). */
   output?: OutputFormat;
 }
@@ -17,6 +65,9 @@ function createClientWithAdapter(options: GlobalOptions): {
   client: SoroStreamClient;
   adapter: ReturnType<typeof createKeypairAdapter>;
 } {
+  if (options.transport !== undefined) {
+    assertValidRpcTransport(options.transport);
+  }
   const adapter = createKeypairAdapter(options.secret);
   const client = new SoroStreamClient({
     network: options.network,
