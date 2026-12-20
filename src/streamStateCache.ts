@@ -34,11 +34,32 @@ export class LocalStorageStreamCache {
    * callers that do not supply one.
    */
   private readonly contractId: string | undefined;
+  /**
+   * Monotonic per-key version counter incremented whenever a new revalidation
+   * starts or the entry is mutated/invalidated, preventing a slower-resolving
+   * stale `getWithRevalidate` refresh from overwriting newer cached state.
+   */
+  private readonly writeVersions = new Map<string, number>();
 
   constructor(storage: StorageAdapter, maxAgeMs: number = DEFAULT_MAX_AGE_MS, contractId?: string) {
     this.storage = storage;
     this.maxAgeMs = maxAgeMs;
     this.contractId = contractId;
+  }
+
+  private bumpVersion(storageKey: string): number {
+    const next = (this.writeVersions.get(storageKey) ?? 0) + 1;
+    this.writeVersions.set(storageKey, next);
+    return next;
+  }
+
+  private write(network: string, stream: Stream): void {
+    try {
+      const entry: StoredStreamEntry = { stream: serializeStream(stream), cachedAt: Date.now() };
+      this.storage.setItem(this.key(network, stream.id), JSON.stringify(entry));
+    } catch {
+      // storage may be unavailable, full, or in a restricted context — never throw
+    }
   }
 
   private key(network: string, streamId: string): string {
@@ -97,6 +118,9 @@ export class LocalStorageStreamCache {
       }
     }
 
+    const storageKey = this.key(network, streamId);
+    const refreshVersion = this.bumpVersion(storageKey);
+
     let started: Promise<Stream>;
     try {
       started = refresh();
@@ -104,7 +128,9 @@ export class LocalStorageStreamCache {
       started = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
     const revalidated = started.then((stream) => {
-      this.set(network, stream);
+      if (this.writeVersions.get(storageKey) === refreshVersion) {
+        this.write(network, stream);
+      }
       return stream;
     });
 
@@ -113,16 +139,13 @@ export class LocalStorageStreamCache {
 
   /** Persists `stream` as the last-known state for its ID. Never throws. */
   set(network: string, stream: Stream): void {
-    try {
-      const entry: StoredStreamEntry = { stream: serializeStream(stream), cachedAt: Date.now() };
-      this.storage.setItem(this.key(network, stream.id), JSON.stringify(entry));
-    } catch {
-      // storage may be unavailable, full, or in a restricted context — never throw
-    }
+    this.bumpVersion(this.key(network, stream.id));
+    this.write(network, stream);
   }
 
   /** Removes the persisted entry for a stream on the given network. */
   delete(network: string, streamId: string): void {
+    this.bumpVersion(this.key(network, streamId));
     try {
       this.storage.removeItem(this.key(network, streamId));
     } catch {
