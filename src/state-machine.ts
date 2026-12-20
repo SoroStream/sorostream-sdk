@@ -88,8 +88,14 @@ export class StreamStateMachine {
       case 'transfer':
       case 'split':
         return 'Active';
-      default:
+      default: {
+        // Defensive dead code: `assertValidTransition` above already throws
+        // `InvalidStateTransitionError` for any action outside `TRANSITION_RULES`,
+        // and every `StreamAction` union member is handled explicitly above.
+        const _exhaustive: never = action;
+        void _exhaustive;
         return currentState;
+      }
     }
   }
 
