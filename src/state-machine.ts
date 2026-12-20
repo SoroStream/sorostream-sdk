@@ -63,6 +63,12 @@ export class StreamStateMachine {
 
   /**
    * Computes the next state resulting from an action.
+   *
+   * Note for `'withdraw'`: omitting `context` (or passing `{}`) is treated
+   * identically to `{ isFullyWithdrawn: false, isExpired: false }` — the method
+   * returns `currentState` unchanged rather than throwing. Callers that want
+   * `'withdraw'` to transition a stream to `'Completed'` must explicitly pass
+   * `context: { isFullyWithdrawn: true }` or `context: { isExpired: true }`.
    */
   static getNextState(
     currentState: StreamState,
