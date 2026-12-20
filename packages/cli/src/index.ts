@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { Command, Option } from 'commander';
+import { SoroStreamError } from '@sorostream/sdk';
 import type { GlobalOptions } from './commands.js';
 import {
   cmdGet,
@@ -155,4 +156,63 @@ program.hook('preAction', () => {
   }
 });
 
-program.parse();
+export interface CliErrorHandlerDeps {
+  writeStderr?: (chunk: string) => void;
+  exit?: (code: number) => void;
+}
+
+/**
+ * Top-level CLI error handler (#1156).
+ *
+ * - Well-typed SDK errors (`SoroStreamError` subclasses such as
+ *   `InvalidAddressError`, `InsufficientAmountError`, etc.) print a clean
+ *   single-line user-facing error message with no stack trace.
+ * - Unexpected internal exceptions print the error message, stack trace (when
+ *   available), and a hint to file a bug report.
+ * - Both paths exit with a non-zero exit code (`1`).
+ */
+export function handleCliError(err: unknown, deps: CliErrorHandlerDeps = {}): void {
+  const writeStderr = deps.writeStderr ?? ((chunk: string) => process.stderr.write(chunk));
+  const exit = deps.exit ?? ((code: number) => process.exit(code));
+
+  if (err instanceof SoroStreamError) {
+    writeStderr(`[sorostream] ERROR (${err.name}): ${err.message}\n`);
+    exit(1);
+    return;
+  }
+
+  if (err instanceof Error) {
+    writeStderr(`[sorostream] INTERNAL ERROR: ${err.message}\n`);
+    if (err.stack) {
+      writeStderr(`${err.stack}\n`);
+    }
+  } else {
+    writeStderr(`[sorostream] INTERNAL ERROR: ${String(err)}\n`);
+  }
+
+  writeStderr(
+    'This looks like an unexpected internal error — please file a bug report at ' +
+      'https://github.com/SoroStream/sorostream-sdk/issues\n',
+  );
+  exit(1);
+}
+
+/**
+ * Parse and execute a CLI invocation with top-level error handling.
+ */
+export async function runCli(
+  argv: string[] = process.argv,
+  deps: CliErrorHandlerDeps = {},
+): Promise<void> {
+  try {
+    await program.parseAsync(argv);
+  } catch (err) {
+    handleCliError(err, deps);
+  }
+}
+
+export { program };
+
+if (!process.env.VITEST) {
+  void runCli();
+}
