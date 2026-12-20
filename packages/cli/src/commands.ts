@@ -3,6 +3,20 @@ import { createKeypairAdapter } from './wallet.js';
 import * as readline from 'node:readline';
 import { printOutput, type OutputFormat } from './output.js';
 
+/**
+ * CLI command handlers.
+ *
+ * Client lifecycle note for programmatic callers (test harnesses, custom wrapper
+ * CLIs): every exported `cmd*` function constructs a **fresh** `SoroStreamClient`
+ * (and fresh `KeypairAdapter`) on each invocation via {@link createClient} /
+ * {@link createClientWithAdapter}. No module-level singleton client is cached or
+ * shared across sequential invocations within the same process, guaranteeing
+ * isolation of credentials, RPC endpoints, transports, and in-memory caches
+ * between calls. If you need shared caching or connection reuse across many
+ * operations in one long-lived process, instantiate `SoroStreamClient` directly
+ * from `@sorostream/sdk`.
+ */
+
 export interface GlobalOptions {
   network: 'mainnet' | 'testnet' | 'futurenet';
   contractId: string;
@@ -13,6 +27,10 @@ export interface GlobalOptions {
   output?: OutputFormat;
 }
 
+/**
+ * Constructs a new, unshared `SoroStreamClient` and keypair adapter for a single
+ * command invocation.
+ */
 function createClientWithAdapter(options: GlobalOptions): {
   client: SoroStreamClient;
   adapter: ReturnType<typeof createKeypairAdapter>;
@@ -28,6 +46,9 @@ function createClientWithAdapter(options: GlobalOptions): {
   return { client, adapter };
 }
 
+/**
+ * Constructs a fresh `SoroStreamClient` per command invocation (never cached).
+ */
 function createClient(options: GlobalOptions): SoroStreamClient {
   return createClientWithAdapter(options).client;
 }
