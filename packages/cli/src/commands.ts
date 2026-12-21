@@ -177,7 +177,21 @@ export async function cmdTopUp(
     streamId,
     amount: toStroops(opts.amount),
   });
-  printOutput({ ...result, newEndTime: result.newEndTime.toISOString() }, opts.output);
+  printOutput({ ...result, newEndTime: toIsoString(result.newEndTime) }, opts.output);
+}
+
+/**
+ * Normalizes a timestamp to an ISO-8601 string. The SDK's `topUp()` documents
+ * `newEndTime` as a `Date`, but a value that has been serialized (e.g. by a
+ * custom transport or a JSON round-trip) arrives as a string; both must print
+ * the same way instead of crashing on a missing `toISOString()`.
+ */
+function toIsoString(value: Date | string): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(`Invalid newEndTime returned by topUp: ${String(value)}`);
+  }
+  return date.toISOString();
 }
 
 export async function cmdClaimable(opts: GlobalOptions, streamId: string): Promise<void> {

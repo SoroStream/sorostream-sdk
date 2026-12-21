@@ -30,7 +30,7 @@ export default [
 }
 ```
 
-Both forms enable all four rules below as warnings. To configure rules individually:
+Both forms enable every non-deprecated rule below: `no-secret-key-exposure` as an error and the rest as warnings. The deprecated `no-withdraw-without-claimable-check` rule is left out of the recommended presets. To configure rules individually:
 
 ```js
 // eslint.config.js
@@ -50,9 +50,9 @@ export default [
 
 ## Rules
 
-### `require-claimable-before-withdraw` (fixable)
+### `require-claimable-before-withdraw`
 
-Warns when `withdraw` is called without a preceding `getClaimable` call in the same function scope. Calling `withdraw` blind risks a wasteful zero-amount transaction.
+**Fixable.** Warns when `withdraw` is called without a preceding `getClaimable` call in the same function scope. Calling `withdraw` blind risks a wasteful zero-amount transaction.
 
 > **Note:** `no-withdraw-without-claimable-check` is a deprecated alias without auto-fix; prefer `require-claimable-before-withdraw`.
 
@@ -79,6 +79,27 @@ async function claim(client, streamId) {
   await client.getClaimable(streamId);
   const run = async () => client.withdraw(streamId);
   await run();
+}
+```
+
+### `no-withdraw-without-claimable-check`
+
+**Deprecated:** use [`require-claimable-before-withdraw`](#require-claimable-before-withdraw) instead, which performs the same check and adds an auto-fix. This rule is not part of the recommended presets.
+
+Warns when `withdraw` is called without a preceding `getClaimable` call in the same function scope.
+
+```js
+// ❌ Incorrect
+async function claim(client, streamId) {
+  await client.withdraw(streamId);
+}
+
+// ✅ Correct
+async function claim(client, streamId) {
+  const claimable = await client.getClaimable(streamId);
+  if (claimable > 0n) {
+    await client.withdraw(streamId);
+  }
 }
 ```
 
@@ -116,6 +137,18 @@ const client = new SoroStreamClient({
 const client = new SoroStreamClient({
   contractId: process.env.SOROSTREAM_CONTRACT_ID,
 });
+```
+
+### `no-secret-key-exposure`
+
+Errors when a string literal matches the shape of a Stellar secret key (`S` + 55 base32 characters). Secret keys must never be committed to source; load them from a secure key store or environment variable, and wrap anything you log with `redactSecretKey()`.
+
+```js
+// ❌ Incorrect
+const keypair = Keypair.fromSecret("SEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLESECRET");
+
+// ✅ Correct
+const keypair = Keypair.fromSecret(process.env.STELLAR_SECRET);
 ```
 
 ### `no-magic-flow-rate`
