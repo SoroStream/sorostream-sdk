@@ -384,6 +384,42 @@ describe('useWithdraw (#422)', () => {
     expect(result.txHash.value).toBeNull();
   });
 
+  it('resets submitting to false after a rejected withdraw call (#1041)', async () => {
+    const client: WithdrawClientLike = {
+      withdraw: vi.fn().mockRejectedValue(new Error('withdraw failed')),
+    };
+
+    const { result } = withScope(() => useWithdraw(client));
+    const promise = result.withdraw('42');
+    expect(result.submitting.value).toBe(true);
+
+    await expect(promise).rejects.toThrow('withdraw failed');
+
+    expect(result.submitting.value).toBe(false);
+    expect(result.error.value).toBeInstanceOf(Error);
+    expect(result.error.value?.message).toBe('withdraw failed');
+    expect(result.txHash.value).toBeNull();
+    expect(result.amount.value).toBeNull();
+  });
+
+  it('allows a subsequent withdraw to succeed after a rejection (#1041)', async () => {
+    const withdraw = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('withdraw failed'))
+      .mockResolvedValueOnce({ txHash: 'tx-4', amount: '250' });
+    const client: WithdrawClientLike = { withdraw };
+
+    const { result } = withScope(() => useWithdraw(client));
+    await expect(result.withdraw('42')).rejects.toThrow('withdraw failed');
+    expect(result.submitting.value).toBe(false);
+
+    await result.withdraw('42');
+    expect(result.submitting.value).toBe(false);
+    expect(result.error.value).toBeNull();
+    expect(result.txHash.value).toBe('tx-4');
+    expect(result.amount.value).toBe('250');
+  });
+
   it('errors when no client is available', async () => {
     const { result } = withScope(() => useWithdraw(null));
     await expect(result.withdraw('1')).rejects.toThrow(/no SoroStream client/i);
