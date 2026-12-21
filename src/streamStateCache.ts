@@ -34,6 +34,18 @@ export class LocalStorageStreamCache {
    * callers that do not supply one.
    */
   private readonly contractId: string | undefined;
+  /**
+   * Monotonic counter used to tag each {@link getWithRevalidate} refresh
+   * (issue #1052).
+   */
+  private refreshSeq = 0;
+  /**
+   * Storage key → sequence number of the most recently *started* refresh for
+   * that key. A refresh only writes back to the cache if it is still the
+   * latest one started, so a slower, older refresh can never overwrite the
+   * result of a newer one (issue #1052).
+   */
+  private readonly latestRefresh = new Map<string, number>();
 
   constructor(storage: StorageAdapter, maxAgeMs: number = DEFAULT_MAX_AGE_MS, contractId?: string) {
     this.storage = storage;
@@ -81,6 +93,12 @@ export class LocalStorageStreamCache {
    * the cache on success (leaving the cache untouched on failure), and
    * resolves with the updated value. Callers that ignore `refresh` while it
    * can reject should attach a no-op catch handler.
+   *
+   * Overlapping calls for the same stream (issue #1052): only the most
+   * recently *started* refresh writes its result to the cache. If an older
+   * refresh resolves after a newer one was started, its result is still
+   * returned to its own caller but is not persisted, so it cannot clobber
+   * fresher data written by (or about to be written by) the newer refresh.
    */
   getWithRevalidate(
     network: string,
@@ -97,16 +115,30 @@ export class LocalStorageStreamCache {
       }
     }
 
+    const refreshKey = this.key(network, streamId);
+    const seq = ++this.refreshSeq;
+    this.latestRefresh.set(refreshKey, seq);
+    const isLatest = (): boolean => this.latestRefresh.get(refreshKey) === seq;
+
     let started: Promise<Stream>;
     try {
       started = refresh();
     } catch (error) {
       started = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
-    const revalidated = started.then((stream) => {
-      this.set(network, stream);
-      return stream;
-    });
+    const revalidated = started.then(
+      (stream) => {
+        if (isLatest()) {
+          this.latestRefresh.delete(refreshKey);
+          this.set(network, stream);
+        }
+        return stream;
+      },
+      (error: unknown) => {
+        if (isLatest()) this.latestRefresh.delete(refreshKey);
+        throw error;
+      },
+    );
 
     return { value, refresh: revalidated };
   }
