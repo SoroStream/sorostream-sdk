@@ -21,7 +21,7 @@
  *   - canTransition returns false
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { StreamStateMachine, InvalidStateTransitionError } from '../src/state-machine.js';
 import type { StreamState, StreamAction } from '../src/state-machine.js';
 
@@ -172,5 +172,31 @@ describe('InvalidStateTransitionError shape (#738)', () => {
   it('is an instance of Error', () => {
     const err = new InvalidStateTransitionError('Completed', 'pause');
     expect(err).toBeInstanceOf(Error);
+  });
+});
+
+// ── Defensive dead code: getNextState default branch (#1051) ──────────────────
+// assertValidTransition is called first in getNextState and throws for any
+// action not in TRANSITION_RULES for the current state, and every valid action
+// is explicitly handled in the switch. The `default: return currentState;`
+// branch is therefore unreachable in practice and only exists defensively.
+// This test bypasses the guard to prove the branch returns currentState.
+
+describe('StreamStateMachine – getNextState unreachable default branch (#1051)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('returns currentState unchanged when the guard is bypassed with an unknown action', () => {
+    const spy = vi
+      .spyOn(StreamStateMachine, 'assertValidTransition')
+      .mockImplementation(() => {});
+
+    const result = StreamStateMachine.getNextState('Active', 'not-a-real-action' as StreamAction);
+
+    expect(spy).toHaveBeenCalledWith('Active', 'not-a-real-action');
+    expect(result).toBe('Active');
+
+    spy.mockRestore();
   });
 });

@@ -142,3 +142,93 @@ describe('StreamStateCache invalidation after mutating operations (issue #728)',
     expect(cache.get('mainnet', 'stream-x')?.id).toBe('stream-x');
   });
 });
+
+// ── Issue #1053: set() silently discards a write when setItem throws ───────
+
+describe('LocalStorageStreamCache.set() when storage.setItem throws (issue #1053)', () => {
+  it('preserves the previously cached value when a later write throws QuotaExceededError', () => {
+    const base = memoryAdapter();
+    let writes = 0;
+    const adapter: StorageAdapter = {
+      getItem: base.getItem,
+      removeItem: base.removeItem,
+      setItem: (key, value) => {
+        writes += 1;
+        if (writes > 1) {
+          throw new DOMException('quota exceeded', 'QuotaExceededError');
+        }
+        base.setItem(key, value);
+      },
+    };
+
+    const cache = new LocalStorageStreamCache(adapter);
+
+    // First write succeeds.
+    cache.set('testnet', stream('stream-quota'));
+    const original = cache.get('testnet', 'stream-quota');
+    expect(original).toBeDefined();
+    expect(original?.deposit).toBe(1_000_000n);
+
+    // Second write (overwrite) throws mid-call; set() must swallow the error.
+    const updated = deserializeStream({
+      ...serialized('stream-quota'),
+      deposit: '2000000',
+    });
+    expect(() => cache.set('testnet', updated)).not.toThrow();
+
+    // The prior cached value must still be readable, not lost or half-written.
+    const afterFailure = cache.get('testnet', 'stream-quota');
+    expect(afterFailure).toBeDefined();
+    expect(afterFailure?.id).toBe('stream-quota');
+    expect(afterFailure?.deposit).toBe(1_000_000n);
+  });
+
+  it('does not throw when setItem throws a plain Error named QuotaExceededError', () => {
+    const adapter: StorageAdapter = {
+      getItem: () => null,
+      removeItem: () => undefined,
+      setItem: () => {
+        const err = new Error('quota exceeded');
+        err.name = 'QuotaExceededError';
+        throw err;
+      },
+    };
+
+    const cache = new LocalStorageStreamCache(adapter);
+    expect(() => cache.set('testnet', stream('stream-quota-2'))).not.toThrow();
+    expect(cache.get('testnet', 'stream-quota-2')).toBeUndefined();
+  });
+});
+
+// ── Issue #1054: delete() on a never-cached key is a silent no-op ──────────
+
+describe('LocalStorageStreamCache.delete() on an uncached key (issue #1054)', () => {
+  it('is a silent no-op with no observable side effects', () => {
+    const base = memoryAdapter();
+    const removedKeys: string[] = [];
+    const adapter: StorageAdapter = {
+      getItem: base.getItem,
+      setItem: base.setItem,
+      removeItem: (key) => {
+        removedKeys.push(key);
+        base.removeItem(key);
+      },
+    };
+
+    const cache = new LocalStorageStreamCache(adapter);
+    cache.set('testnet', stream('stream-existing'));
+
+    // Deleting a stream ID that was never cached must not throw.
+    expect(() => cache.delete('testnet', 'never-cached')).not.toThrow();
+
+    // The uncached key remains a cache miss.
+    expect(cache.get('testnet', 'never-cached')).toBeUndefined();
+
+    // removeItem was invoked with the expected key.
+    expect(removedKeys).toHaveLength(1);
+    expect(removedKeys[0]).toContain('never-cached');
+
+    // Other cached entries are unaffected.
+    expect(cache.get('testnet', 'stream-existing')?.id).toBe('stream-existing');
+  });
+});
