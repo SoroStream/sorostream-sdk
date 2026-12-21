@@ -30,7 +30,7 @@ export default [
 }
 ```
 
-Both forms enable all four rules below as warnings. To configure rules individually:
+Both presets enable all active (non-deprecated) rules below. The deprecated alias `@sorostream/no-withdraw-without-claimable-check` is intentionally **omitted** from `recommended` and `flat/recommended` in favor of `@sorostream/require-claimable-before-withdraw` (see [Deprecated Rules](#deprecated-rules) below). To configure rules individually:
 
 ```js
 // eslint.config.js
@@ -146,3 +146,11 @@ await client.updateFlowRate({
 const rate = calculateFlowRate(toStroops("100"), 3600);
 await client.updateFlowRate({ streamId: "123", newFlowRate: rate });
 ```
+
+## Deprecated Rules
+
+### `no-withdraw-without-claimable-check` (deprecated)
+
+This rule is retained in the plugin's `rules` export solely for backwards compatibility with existing manual configurations and is **intentionally omitted** from `plugin:@sorostream/recommended` and `flat/recommended`.
+
+If you configure rules manually instead of extending a recommended preset, replace `@sorostream/no-withdraw-without-claimable-check` with [`@sorostream/require-claimable-before-withdraw`](#require-claimable-before-withdraw-fixable), which enforces the same check and includes an auto-fixer.
