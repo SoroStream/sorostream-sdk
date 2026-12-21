@@ -168,6 +168,19 @@ export async function cmdCancel(opts: GlobalOptions, streamId: string): Promise<
   printOutput(result, opts.output);
 }
 
+/**
+ * Normalizes a `topUp()` `newEndTime` value (whether a `Date` instance from the
+ * real SDK or an ISO timestamp string from a mocked/serialized client) into a
+ * canonical ISO-8601 string.
+ */
+export function formatNewEndTimeIso(newEndTime: Date | string): string {
+  const date = newEndTime instanceof Date ? newEndTime : new Date(newEndTime);
+  if (Number.isNaN(date.getTime())) {
+    throw new RangeError(`top-up: invalid newEndTime value "${String(newEndTime)}"`);
+  }
+  return date.toISOString();
+}
+
 export async function cmdTopUp(
   opts: GlobalOptions & { amount: string },
   streamId: string,
@@ -177,7 +190,10 @@ export async function cmdTopUp(
     streamId,
     amount: toStroops(opts.amount),
   });
-  printOutput({ ...result, newEndTime: result.newEndTime.toISOString() }, opts.output);
+  printOutput(
+    { ...result, newEndTime: formatNewEndTimeIso(result.newEndTime as Date | string) },
+    opts.output,
+  );
 }
 
 export async function cmdClaimable(opts: GlobalOptions, streamId: string): Promise<void> {
