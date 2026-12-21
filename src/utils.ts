@@ -485,6 +485,14 @@ const RATE_UNIT_SECONDS: Record<RateUnit, bigint> = {
  * @returns The equivalent flow rate in stroops per second (integer division).
  * @throws {SoroStreamError} When `amount` is not positive.
  *
+ * @remarks
+ * Because this uses integer division, it is lossy: any remainder of
+ * `amount % unitSeconds` is discarded. As a result,
+ * `fromRatePerSecond(toRatePerSecond(amount, unit), unit)` returns exactly
+ * `amount` only when `amount` is evenly divisible by the unit's length in
+ * seconds; otherwise it returns the smaller, truncated value
+ * `amount - (amount % unitSeconds)` (and `0n` when `amount < unitSeconds`).
+ *
  * @example
  * ```ts
  * // 10 USDC per day expressed as stroops/second
@@ -505,6 +513,11 @@ export function toRatePerSecond(amount: bigint, unit: RateUnit = 'second'): bigi
  * @param unit - The time unit to normalise into (default `"second"`).
  * @returns The equivalent amount of stroops that flow within one `unit`.
  * @throws {SoroStreamError} When `stroopsPerSecond` is negative.
+ *
+ * @remarks
+ * This is not always the exact inverse of {@link toRatePerSecond}: that
+ * function truncates via integer division, so a round trip only restores the
+ * original amount when it was evenly divisible by the unit's length in seconds.
  *
  * @example
  * ```ts
