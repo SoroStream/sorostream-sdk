@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import type { SoroStreamClient, WithdrawParams } from '@sorostream/sdk';
 
 export interface UseWithdrawResult {
@@ -36,32 +36,51 @@ export function useWithdraw(client: SoroStreamClient | null): UseWithdrawResult 
   const [error, setError] = useState<Error | null>(null);
   const [txResult, setTxResult] = useState<{ txHash: string; amount: string } | null>(null);
 
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const withdraw = useCallback(
     async (
       streamIdOrParams: string | WithdrawParams,
     ): Promise<{ txHash: string; amount: string }> => {
       if (!client) {
         const err = new Error('useWithdraw: no SoroStream client provided');
-        setError(err);
+        if (isMountedRef.current) {
+          setError(err);
+        }
         throw err;
       }
 
       const params: WithdrawParams =
         typeof streamIdOrParams === 'string' ? { streamId: streamIdOrParams } : streamIdOrParams;
 
-      setLoading(true);
-      setError(null);
+      if (isMountedRef.current) {
+        setLoading(true);
+        setError(null);
+      }
 
       try {
         const result = await client.withdraw(params);
-        setTxResult(result);
+        if (isMountedRef.current) {
+          setTxResult(result);
+        }
         return result;
       } catch (err) {
         const wrapped = err instanceof Error ? err : new Error(String(err));
-        setError(wrapped);
+        if (isMountedRef.current) {
+          setError(wrapped);
+        }
         throw wrapped;
       } finally {
-        setLoading(false);
+        if (isMountedRef.current) {
+          setLoading(false);
+        }
       }
     },
     [client],

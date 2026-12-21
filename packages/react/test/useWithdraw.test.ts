@@ -102,6 +102,93 @@ describe('useWithdraw', () => {
     expect(result.current.txResult).toBeNull();
   });
 
+  it('does not update state or warn when unmounted while a withdraw is pending', async () => {
+    let resolveWithdraw: (v: { txHash: string; amount: string }) => void = () => {
+      throw new Error('withdraw was not awaited');
+    };
+    const withdraw = vi.fn(
+      () =>
+        new Promise<{ txHash: string; amount: string }>((resolve) => {
+          resolveWithdraw = resolve;
+        }),
+    );
+    const client = makeClient(withdraw);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const { result, unmount } = renderHook(() => useWithdraw(client));
+
+    const promise = result.current.withdraw('42');
+
+    // Flush microtasks so the hook's async body runs up to the await.
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(result.current.loading).toBe(true);
+
+    unmount();
+
+    await act(async () => {
+      resolveWithdraw({ txHash: 'tx-after-unmount', amount: '999' });
+      await promise;
+    });
+
+    const warnings = [...errorSpy.mock.calls, ...warnSpy.mock.calls]
+      .flat()
+      .map((arg) => (typeof arg === 'string' ? arg : String(arg)))
+      .join('\n');
+    expect(warnings).not.toMatch(/unmounted component/i);
+
+    // No stale state leaked into the unmounted hook result.
+    expect(result.current.txResult).toBeNull();
+    expect(result.current.loading).toBe(true);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('does not update state or warn when a pending withdraw rejects after unmount', async () => {
+    let rejectWithdraw: (e: Error) => void = () => {
+      throw new Error('withdraw was not awaited');
+    };
+    const withdraw = vi.fn(
+      () =>
+        new Promise<{ txHash: string; amount: string }>((_resolve, reject) => {
+          rejectWithdraw = reject;
+        }),
+    );
+    const client = makeClient(withdraw);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const { result, unmount } = renderHook(() => useWithdraw(client));
+
+    const promise = result.current.withdraw('42').catch((e: unknown) => e);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(result.current.loading).toBe(true);
+
+    unmount();
+
+    await act(async () => {
+      rejectWithdraw(new Error('RPC unavailable'));
+      await promise;
+    });
+
+    const warnings = [...errorSpy.mock.calls, ...warnSpy.mock.calls]
+      .flat()
+      .map((arg) => (typeof arg === 'string' ? arg : String(arg)))
+      .join('\n');
+    expect(warnings).not.toMatch(/unmounted component/i);
+
+    // No stale error state leaked into the unmounted hook result.
+    expect(result.current.error).toBeNull();
+    expect(result.current.txResult).toBeNull();
+    expect(result.current.loading).toBe(true);
+  });
+
   it('withdraws from the in-memory mock client', async () => {
     const { MockSoroStreamClient } = await import('../../../src/mock.js');
     const mock = new MockSoroStreamClient();

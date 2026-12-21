@@ -232,6 +232,18 @@ describe('StreamStateMachine class & transition guards (Issue #429)', () => {
     );
   });
 
+  it('treats withdraw with omitted context the same as explicit false flags (Issue #1050)', () => {
+    const omitted = StreamStateMachine.getNextState('Active', 'withdraw');
+    const explicit = StreamStateMachine.getNextState('Active', 'withdraw', {
+      isFullyWithdrawn: false,
+      isExpired: false,
+    });
+
+    expect(omitted).toBe('Active');
+    expect(explicit).toBe('Active');
+    expect(omitted).toBe(explicit);
+  });
+
   it('returns valid actions for each state', () => {
     expect(StreamStateMachine.getValidActions('Active')).toContain('withdraw');
     expect(StreamStateMachine.getValidActions('Cancelled')).toEqual([]);

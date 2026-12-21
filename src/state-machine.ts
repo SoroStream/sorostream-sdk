@@ -63,6 +63,16 @@ export class StreamStateMachine {
 
   /**
    * Computes the next state resulting from an action.
+   *
+   * For the `'withdraw'` action, the optional `context` argument signals whether the
+   * withdrawal completes the stream:
+   * - If `context.isFullyWithdrawn` or `context.isExpired` is truthy, the next state is `'Completed'`.
+   * - Otherwise (including when `context` is omitted entirely, or when both flags are explicitly
+   *   `false`), the unchanged `currentState` is returned.
+   *
+   * Note: omitting `context` for `'withdraw'` is equivalent to passing
+   * `{ isFullyWithdrawn: false, isExpired: false }` and therefore yields a no-state-change
+   * result. Callers must pass `context` to signal completion; forgetting it will not throw.
    */
   static getNextState(
     currentState: StreamState,
