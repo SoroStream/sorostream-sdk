@@ -23,7 +23,11 @@ export interface UseCreateStreamReturn {
   txResult: ReturnType<
     typeof ref<{ streamId: string; txHash: string } | CreateStreamDryRunResult | null>
   >;
-  /** Clears `error` and `txResult` so the composable can be re-used after a failure. */
+  /**
+   * Clears `error` and `txResult` so the composable can be re-used after a failure.
+   * Intentionally leaves `loading` untouched if called while a `create()` request
+   * is in flight so the request's `finally` block remains the sole owner of `loading`.
+   */
   reset: () => void;
 }
 
