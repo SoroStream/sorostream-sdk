@@ -58,10 +58,7 @@ export function formatOutput(data: unknown, format: OutputFormat = 'json'): stri
 
   const widths = cols.map((c, i) => Math.max(c.length, ...matrix.map((r) => (r[i] ?? '').length)));
   const line = (r: string[]) =>
-    r
-      .map((v, i) => v.padEnd(widths[i] ?? 0))
-      .join('  ')
-      .trimEnd();
+    '|' + r.map((v, i) => ' ' + v.padEnd(widths[i] ?? 0) + ' ').join('|') + '|';
   return [line(cols), line(widths.map((w) => '-'.repeat(w))), ...matrix.map(line)].join('\n');
 }
 

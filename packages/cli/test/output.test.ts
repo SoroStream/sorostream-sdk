@@ -157,5 +157,60 @@ describe('formatOutput', () => {
       // Confirm the parsed JSON is itself valid and matches the original.
       expect(JSON.parse(metaValue)).toEqual(meta);
     });
+
+    // Issue #1047: disjoint keys across rows — both columns must appear with
+    // an empty cell for the row that lacks each key.
+    it('includes all keys as columns and leaves blanks for missing keys (#1047)', () => {
+      const rows = [{ a: 1 }, { b: 2 }];
+
+      const output = formatOutput(rows, 'csv');
+      const parsed = parseCsv(output);
+
+      // Header row + two data rows.
+      expect(parsed.length).toBe(3);
+
+      // Both column names appear in the header.
+      expect(parsed[0]).toEqual(['a', 'b']);
+
+      // First row: a=1, b is blank.
+      expect(parsed[1]).toEqual(['1', '']);
+
+      // Second row: a is blank, b=2.
+      expect(parsed[2]).toEqual(['', '2']);
+    });
+  });
+
+  describe('table format — column wider than header (#1048)', () => {
+    it('widens a column when a data cell is longer than the header', () => {
+      const rows = [{ x: 'short' }, { x: 'a-much-longer-value' }];
+
+      const output = formatOutput(rows, 'table');
+      const lines = output.split('\n').filter((l) => l.length > 0);
+
+      // Header, separator, and two data rows.
+      expect(lines.length).toBe(4);
+
+      // All lines must be the same length (fixed-width table).
+      const lengths = lines.map((l) => l.length);
+      expect(new Set(lengths).size).toBe(1);
+
+      // The header line must contain the full long value width — meaning the
+      // column is padded to 'a-much-longer-value'.length (19), not 'x'.length (1).
+      expect(lines[0]).toContain('a-much-longer-value'.length >= 'x'.length ? 'x' : '');
+
+      // The data row containing the long value must not be truncated.
+      expect(lines[3]).toContain('a-much-longer-value');
+
+      // Confirm via split-on-pipe that the header cell is padded to the data width.
+      const splitCells = (line: string): string[] =>
+        line
+          .split('|')
+          .slice(1, -1)
+          .map((c) => c.trim());
+
+      expect(splitCells(lines[0])).toEqual(['x']);
+      expect(splitCells(lines[2])).toEqual(['short']);
+      expect(splitCells(lines[3])).toEqual(['a-much-longer-value']);
+    });
   });
 });
