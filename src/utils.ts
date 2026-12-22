@@ -480,6 +480,13 @@ const RATE_UNIT_SECONDS: Record<RateUnit, bigint> = {
  * Converts a human-readable token amount per `unit` into a stroop-per-second
  * on-chain flow rate.
  *
+ * Uses truncating `BigInt` integer division (`amount / unitSeconds`). As a
+ * result, `fromRatePerSecond(toRatePerSecond(amount, unit), unit)` is an exact
+ * round-trip **only** when `amount` is evenly divisible by the unit's second
+ * count (`minute`: 60, `hour`: 3,600, `day`: 86,400, `week`: 604,800). For any
+ * non-divisible `amount`, the remainder `amount % unitSeconds` is dropped and
+ * the round-trip returns a smaller, truncated value (`amount - (amount % unitSeconds)`).
+ *
  * @param amount - Total stroops flowing per `unit` (e.g. `toStroops("10")` for 10 USDC/day).
  * @param unit - The time unit the `amount` refers to (default `"second"`).
  * @returns The equivalent flow rate in stroops per second (integer division).
@@ -500,6 +507,11 @@ export function toRatePerSecond(amount: bigint, unit: RateUnit = 'second'): bigi
 /**
  * Converts a stroop-per-second on-chain flow rate back into a human-readable
  * stroops-per-`unit` value.
+ *
+ * Note: `toRatePerSecond(fromRatePerSecond(r, unit), unit) === r` is always
+ * exact, whereas `fromRatePerSecond(toRatePerSecond(amount, unit), unit) === amount`
+ * holds only when `amount` is an exact multiple of the unit's second count
+ * (otherwise {@link toRatePerSecond}'s integer division truncates the remainder).
  *
  * @param stroopsPerSecond - The raw on-chain flow rate in stroops/second.
  * @param unit - The time unit to normalise into (default `"second"`).
