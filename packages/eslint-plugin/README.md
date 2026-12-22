@@ -179,3 +179,34 @@ await client.updateFlowRate({
 const rate = calculateFlowRate(toStroops("100"), 3600);
 await client.updateFlowRate({ streamId: "123", newFlowRate: rate });
 ```
+
+### `no-secret-key-exposure`
+
+Disallows hardcoded Stellar secret keys (`S` + 55 base32 characters) in source files.
+
+```js
+// ❌ Incorrect
+const secret = "SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN";
+
+// ✅ Correct
+const secret = process.env.STELLAR_SECRET_KEY;
+```
+
+### `no-withdraw-without-claimable-check`
+
+Deprecated legacy rule without auto-fix that disallows calling `withdraw` without a preceding `getClaimable` check in the same scope. Prefer `require-claimable-before-withdraw`.
+
+```js
+// ❌ Incorrect
+async function claim(client, streamId) {
+  await client.withdraw(streamId);
+}
+
+// ✅ Correct
+async function claim(client, streamId) {
+  const claimable = await client.getClaimable(streamId);
+  if (claimable > 0n) {
+    await client.withdraw(streamId);
+  }
+}
+```
