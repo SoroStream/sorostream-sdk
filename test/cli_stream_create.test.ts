@@ -256,4 +256,91 @@ describe('stream create — cmdStreamCreate', () => {
     expect(parsed.streamId).toBeTruthy();
     expect(parsed.txHash).toBe('tx-interactive');
   });
+
+  it('rejects a malformed transport object before any RPC call is made', async () => {
+    const malformed = {} as unknown as RpcTransportAdapter;
+
+    await expect(
+      cmdStreamCreate(
+        baseOptions({
+          json: true,
+          recipient: RECIPIENT,
+          token: TOKEN,
+          amount: '100.50',
+          duration: 3600,
+          autoRenew: false,
+          transport: malformed,
+        }),
+      ),
+    ).rejects.toThrow(/transport/i);
+
+    // The command must fail early — nothing should have been logged as a
+    // successful stream creation.
+    expect(consoleSpy).not.toHaveBeenCalled();
+  });
+
+  it('names the missing transport members in the validation error', async () => {
+    const partial = {
+      getAccount: vi.fn(),
+      getHealth: vi.fn(),
+    } as unknown as RpcTransportAdapter;
+
+    const err = await cmdStreamCreate(
+      baseOptions({
+        json: true,
+        recipient: RECIPIENT,
+        token: TOKEN,
+        amount: '100.50',
+        duration: 3600,
+        autoRenew: false,
+        transport: partial,
+      }),
+    ).catch((e) => e as Error);
+
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toMatch(/transport/i);
+    // At least one of the missing adapter methods should be named.
+    expect(err.message).toMatch(/simulateTransaction|sendTransaction|prepareTransaction/);
+  });
+
+  it('rejects a non-object transport value with a clear error', async () => {
+    const err = await cmdStreamCreate(
+      baseOptions({
+        json: true,
+        recipient: RECIPIENT,
+        token: TOKEN,
+        amount: '100.50',
+        duration: 3600,
+        autoRenew: false,
+        transport: 'not-a-transport' as unknown as RpcTransportAdapter,
+      }),
+    ).catch((e) => e as Error);
+
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toMatch(/transport/i);
+  });
+
+  it('passes a valid RpcTransportAdapter through to the client', async () => {
+    const transport = makeTransport();
+    const sendSpy = vi
+      .spyOn(transport, 'sendTransaction')
+      .mockResolvedValue({ hash: 'tx-valid-transport', successful: true });
+
+    await cmdStreamCreate(
+      baseOptions({
+        json: true,
+        recipient: RECIPIENT,
+        token: TOKEN,
+        amount: '100.50',
+        duration: 3600,
+        autoRenew: false,
+        transport,
+      }),
+    );
+
+    expect(sendSpy).toHaveBeenCalled();
+    const parsed = JSON.parse(consoleSpy.mock.calls[0][0]);
+    expect(parsed.streamId).toBeTruthy();
+    expect(parsed.txHash).toBe('tx-valid-transport');
+  });
 });

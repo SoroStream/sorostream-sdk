@@ -1,4 +1,10 @@
-import { SoroStreamClient, toStroops, formatUSDC, assertStellarAddress } from '@sorostream/sdk';
+import {
+  SoroStreamClient,
+  toStroops,
+  formatUSDC,
+  assertStellarAddress,
+  type RpcTransportAdapter,
+} from '@sorostream/sdk';
 import { createKeypairAdapter } from './wallet.js';
 import * as readline from 'node:readline';
 import { printOutput, type OutputFormat } from './output.js';
@@ -13,10 +19,51 @@ export interface GlobalOptions {
   output?: OutputFormat;
 }
 
+const REQUIRED_TRANSPORT_METHODS = [
+  'getAccount',
+  'getHealth',
+  'getLatestLedger',
+  'getTransaction',
+  'simulateTransaction',
+  'prepareTransaction',
+  'sendTransaction',
+  'getEvents',
+] as const;
+
+/**
+ * Validates that a user-supplied `transport` option implements the required
+ * `RpcTransportAdapter` surface, so a malformed object fails early with a
+ * clear message instead of deep inside the client's first RPC call.
+ */
+export function assertValidTransport(
+  transport: unknown,
+): asserts transport is RpcTransportAdapter {
+  if (transport === null || typeof transport !== 'object') {
+    throw new Error(
+      `Invalid transport option: expected an object implementing RpcTransportAdapter, got ${
+        transport === null ? 'null' : typeof transport
+      }`,
+    );
+  }
+
+  const missing = REQUIRED_TRANSPORT_METHODS.filter(
+    (method) => typeof (transport as Record<string, unknown>)[method] !== 'function',
+  );
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Invalid transport option: missing required RpcTransportAdapter method(s): ${missing.join(', ')}`,
+    );
+  }
+}
+
 function createClientWithAdapter(options: GlobalOptions): {
   client: SoroStreamClient;
   adapter: ReturnType<typeof createKeypairAdapter>;
 } {
+  if (options.transport !== undefined) {
+    assertValidTransport(options.transport);
+  }
   const adapter = createKeypairAdapter(options.secret);
   const client = new SoroStreamClient({
     network: options.network,
