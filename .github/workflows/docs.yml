@@ -20,6 +20,20 @@ jobs:
       - name: Generate API docs
         run: npm run docs
 
+      - name: Verify docs output is non-trivial
+        shell: bash
+        run: |
+          if [ ! -f docs/api/index.html ]; then
+            echo "::error::TypeDoc did not produce docs/api/index.html — aborting deploy."
+            exit 1
+          fi
+          file_count=$(find docs/api -type f | wc -l)
+          echo "docs/api contains ${file_count} file(s)."
+          if [ "${file_count}" -lt 5 ]; then
+            echo "::error::TypeDoc output looks empty (${file_count} files). Expected at least 5."
+            exit 1
+          fi
+
       - name: Upload API docs artifact
         uses: actions/upload-artifact@v4
         with:

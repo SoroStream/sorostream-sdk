@@ -1,19 +1,46 @@
 #!/usr/bin/env node
 const { execSync } = require('child_process');
 
+/**
+ * Parses the --base option from a process.argv-style args array.
+ *
+ * Two invocation styles are supported and are intentionally equivalent:
+ *   --base origin/main      (space-separated)
+ *   --base=origin/main      (equals-sign-separated)
+ *
+ * When both styles appear in the same args array the space-separated form
+ * takes precedence because `args.indexOf('--base')` is checked first.
+ * This is a deliberate "first match wins" policy, not a silent bug:
+ * mixing both forms in a single call is a caller error and the first
+ * recognised value is the most predictable outcome.
+ *
+ * @param {string[]} args  - Array of CLI arguments (usually process.argv.slice(2))
+ * @param {string}   defaultBranch - Value to return when neither form is present
+ * @returns {string} The resolved base-branch value
+ */
+function parseBaseBranch(args, defaultBranch = 'origin/main') {
+  const baseIndex = args.indexOf('--base');
+  if (baseIndex !== -1 && args[baseIndex + 1]) {
+    return args[baseIndex + 1];
+  }
+  const baseArg = args.find((a) => a.startsWith('--base='));
+  if (baseArg) {
+    return baseArg.split('=')[1];
+  }
+  return defaultBranch;
+}
+
+// Export for unit testing; the guard keeps this a no-op when run as a script.
+if (typeof module !== 'undefined') {
+  module.exports = { parseBaseBranch };
+}
+
+// Only run as a CLI script when executed directly (not when require()'d by tests).
+if (require.main === module) {
 try {
   // Get base branch from args, default to origin/main
   const args = process.argv.slice(2);
-  let baseBranch = 'origin/main';
-  const baseIndex = args.indexOf('--base');
-  if (baseIndex !== -1 && args[baseIndex + 1]) {
-    baseBranch = args[baseIndex + 1];
-  } else {
-    const baseArg = args.find((a) => a.startsWith('--base='));
-    if (baseArg) {
-      baseBranch = baseArg.split('=')[1];
-    }
-  }
+  const baseBranch = parseBaseBranch(args);
 
   // Get changed files
   let diffOutput = '';
@@ -55,3 +82,4 @@ try {
   console.error('Error running changeset check:', e.message);
   process.exit(1);
 }
+} // end require.main === module
