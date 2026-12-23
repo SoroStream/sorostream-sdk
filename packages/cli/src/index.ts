@@ -2,6 +2,7 @@
 import { Command, Option } from 'commander';
 import type { GlobalOptions } from './commands.js';
 import {
+  SoroStreamError,
   cmdGet,
   cmdList,
   cmdWithdraw,
@@ -9,7 +10,7 @@ import {
   cmdTopUp,
   cmdClaimable,
   cmdStreamCreate,
-} from './commands.js';
+} from '@sorostream/sdk';
 import { cmdAnalyze } from './analyze.js';
 import { OUTPUT_FORMATS } from './output.js';
 
@@ -155,4 +156,34 @@ program.hook('preAction', () => {
   }
 });
 
-program.parse();
+// ── Top-level error handler (#1156) ─────────────────────────────────────────
+// Command actions may reject; route every error through handleCliError so a
+// well-typed SDK error prints just its message while an unexpected error adds
+// a stack trace and a "file a bug" hint. Both paths exit nonzero.
+// Exported for testability without triggering process exit.
+export function handleCliError(err: unknown): never {
+  if (err instanceof SoroStreamError) {
+    process.stderr.write(`[sorostream] ERROR: ${err.message}\n`);
+  } else {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(
+      `[sorostream] ERROR: unexpected internal error: ${message}\n` +
+        '  Please file a bug report with the stack trace above.\n',
+    );
+    if (err instanceof Error) {
+      process.stderr.write(err.stack ?? '');
+      process.stderr.write('\n');
+    }
+  }
+  process.exit(1);
+}
+
+// Run the CLI; async command actions may reject, so use parseAsync and route
+// any rejection through handleCliError.
+;(async () => {
+  try {
+    await program.parseAsync();
+  } catch (err) {
+    handleCliError(err);
+  }
+})();

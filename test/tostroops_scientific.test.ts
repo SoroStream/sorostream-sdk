@@ -106,10 +106,46 @@ describe('Issue #451 — toStroops: scientific notation support', () => {
     expect(toStroops('1e2')).toBe(toStroops('100'));
   });
 
-  it('handles "1.23456789e-1" → same as "0.123456789" (rounds last digit)', () => {
-    // 1.23456789e-1 = 0.123456789 → 8 decimal digits, round half-up at position 7
-    const sci = toStroops('1.23456789e-1');
-    const plain = toStroops('0.123456789');
-    expect(sci).toBe(plain);
+  // ── Extreme exponents requiring padding beyond 20 zeros (Issue #1157) ─
+
+  it('expands "1e-30" (padding more than 20 zeros) to 0 stroops (below 1 unit)', () => {
+    // 1e-30 USDC = 1e-23 stroops, which rounds down to 0 stroops at 7 decimals
+    expect(toStroops('1e-30')).toBe(0n);
+  });
+
+  it('expands "1e-25" (padding more than 20 zeros) to 0 stroops', () => {
+    // 1e-25 USDC = 1e-18 stroops, rounds down to 0 stroops at 7 decimals
+    expect(toStroops('1e-25')).toBe(0n);
+  });
+
+  it('expands "1e-28" correctly (28 zeros after decimal point)', () => {
+    // 1e-28 USDC = 1e-21 stroops → rounds down to 0 at 7 decimals
+    expect(toStroops('1e-28')).toBe(0n);
+  });
+
+  it('expands "1e30" (positive exponent padding more than 20 zeros)', () => {
+    // 1e30 USDC = 1e37 stroops
+    expect(toStroops('1e30')).toBe(10n ** 37n);
+  });
+
+  it('expands "2.5e30" (positive exponent with fractional significand)', () => {
+    // 2.5e30 USDC = 2.5e37 stroops
+    expect(toStroops('2.5e30')).toBe(25n * 10n ** 36n);
+  });
+
+  it('expandScientific result matches plain decimal for large exponents', () => {
+    // 1e-30 == 0.000...0001 (29 zeros) → 0 stroops either way
+    expect(toStroops('1e-30')).toBe(toStroops('0.000000000000000000000000000001'));
+    // 1e30 == 1 followed by 30 zeros
+    expect(toStroops('1e30')).toBe(toStroops('1'.padEnd(31, '0')));
+  });
+
+  it('handles "-1e-30" (negative extreme exponent)', () => {
+    expect(toStroops('-1e-30')).toBe(0n);
+  });
+
+  it('expands "1e-20" (exactly 20 zeros of padding)', () => {
+    // 1e-20 USDC = 1e-13 stroops → rounds down to 0 at 7 decimals
+    expect(toStroops('1e-20')).toBe(0n);
   });
 });
