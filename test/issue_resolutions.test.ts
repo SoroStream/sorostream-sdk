@@ -16,7 +16,7 @@ import { nativeToScVal, rpc } from '@stellar/stellar-sdk';
 
 const VALID_CONTRACT = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
 const SENDER = 'GAXXZ5XSL2VTQPGWB3LPU5273HSJXMK7VHLZTF2XKW65QFZVA3XKULQZ';
-const RECIPIENT = 'GAXXZ5XSL2VTQPGWB3LPU5273HSJXMK7VHLZTF2XKW65QFZVA3XKULQZ';
+const RECIPIENT = 'GDDZFLD7ZQTSSDLWEMSD6UML2MTU4KKNCH765GZOVHAYKZNRJMWV4GMF';
 
 function makeAdapter(): WalletAdapter {
   return {
@@ -198,5 +198,21 @@ describe('Issue #348: SoroStreamSandbox offline test environment', () => {
     expect(() => (sandbox as any).unconfiguredOp()).toThrow(
       'Unexpected call to unconfigured sandbox operation: "unconfiguredOp"',
     );
+  });
+
+  it('uses the last registered scenario for every argument pattern (#773)', async () => {
+    const sandbox = new SoroStreamSandbox(SENDER);
+    const firstScenario = vi.fn((argument: string) => `first:${argument}`);
+    const lastScenario = vi.fn((argument: string) => `last:${argument}`);
+
+    sandbox.configureScenario('customOp', firstScenario);
+    sandbox.configureScenario('customOp', lastScenario);
+
+    await expect((sandbox as any).customOp('first-pattern')).resolves.toBe('last:first-pattern');
+    await expect((sandbox as any).customOp('second-pattern')).resolves.toBe('last:second-pattern');
+
+    expect(firstScenario).not.toHaveBeenCalled();
+    expect(lastScenario).toHaveBeenNthCalledWith(1, 'first-pattern');
+    expect(lastScenario).toHaveBeenNthCalledWith(2, 'second-pattern');
   });
 });

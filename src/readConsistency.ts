@@ -23,6 +23,61 @@ export interface WaitForLedgerOptions {
 }
 
 /**
+ * Fraction of `pollIntervalMs` used as the maximum random jitter applied to
+ * each polling delay in {@link waitForLedger}. The actual delay is
+ * `pollIntervalMs` plus a random offset in
+ * `[-POLL_JITTER_RATIO * pollIntervalMs, +POLL_JITTER_RATIO * pollIntervalMs]`,
+ * clamped to be non-negative. This keeps the jitter bounded (default 15%) so
+ * detection is not meaningfully delayed while de-synchronizing pollers.
+ */
+export const POLL_JITTER_RATIO = 0.15;
+
+function abortError(): DOMException {
+  return new DOMException('waitForLedger aborted', 'AbortError');
+}
+
+/**
+ * Computes the next polling delay: `pollIntervalMs` plus bounded random jitter
+ * of up to {@link POLL_JITTER_RATIO} of the interval, clamped to `>= 0`.
+ */
+function jitteredDelay(pollIntervalMs: number): number {
+  const maxJitter = pollIntervalMs * POLL_JITTER_RATIO;
+  const offset = (Math.random() * 2 - 1) * maxJitter;
+  return Math.max(0, pollIntervalMs + offset);
+}
+
+function getLatestLedger(
+  server: LedgerProvider,
+  signal?: AbortSignal,
+): Promise<rpc.Api.GetLatestLedgerResponse> {
+  if (!signal) return server.getLatestLedger();
+  if (signal.aborted) return Promise.reject(abortError());
+
+  return new Promise((resolve, reject) => {
+    const cleanup = () => signal.removeEventListener('abort', onAbort);
+    const onAbort = () => {
+      cleanup();
+      reject(abortError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    server.getLatestLedger().then(
+      (ledger) => {
+        cleanup();
+        resolve(ledger);
+      },
+      (error: unknown) => {
+        cleanup();
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
  * Waits until the given Soroban RPC server reports a ledger whose sequence
  * number is **at or above** `targetSequence`.
  *
@@ -61,10 +116,11 @@ export async function waitForLedger(
 
   while (true) {
     if (signal?.aborted) {
-      throw new DOMException('waitForLedger aborted', 'AbortError');
+      throw abortError();
     }
 
-    const latest = await server.getLatestLedger();
+    const latest = await getLatestLedger(server, signal);
+    if (signal?.aborted) throw abortError();
     if (latest.sequence >= targetSequence) {
       return;
     }
@@ -78,15 +134,24 @@ export async function waitForLedger(
     }
 
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, Math.min(pollIntervalMs, remaining));
-      signal?.addEventListener(
-        'abort',
+      let timer: ReturnType<typeof setTimeout>;
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        reject(abortError());
+      };
+      timer = setTimeout(
         () => {
-          clearTimeout(timer);
-          reject(new DOMException('waitForLedger aborted', 'AbortError'));
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
         },
-        { once: true },
+        Math.min(jitteredDelay(pollIntervalMs), remaining),
       );
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (signal?.aborted) onAbort();
     });
   }
 }

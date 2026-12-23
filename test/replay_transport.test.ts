@@ -10,6 +10,9 @@
  * - The transport satisfies the `RpcTransportAdapter` interface.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   ReplayTransport,
   ReplayFixtureError,
@@ -29,7 +32,9 @@ function makeBaseTransport(): RpcTransportAdapter {
     serverURL: new URL('https://soroban-testnet.stellar.org'),
     getAccount: vi.fn().mockResolvedValue({ id: 'GABC', sequence: '1' }),
     getHealth: vi.fn().mockResolvedValue({ status: 'healthy' }),
-    getLatestLedger: vi.fn().mockResolvedValue({ id: 'ledger1', sequence: 100, protocolVersion: 21 }),
+    getLatestLedger: vi
+      .fn()
+      .mockResolvedValue({ id: 'ledger1', sequence: 100, protocolVersion: 21 }),
     getTransaction: vi.fn().mockResolvedValue({ status: 'SUCCESS' }),
     simulateTransaction: vi.fn().mockResolvedValue({ result: { retval: '' }, latestLedger: 100 }),
     prepareTransaction: vi.fn().mockResolvedValue({ toXDR: () => 'prepared-xdr' }),
@@ -129,6 +134,36 @@ describe('ReplayTransport.record – capture mode', () => {
     await transport.getHealth();
     const parsed = JSON.parse(transport.toJSON()) as FixtureFile;
     expect(parsed.label).toBe('my-test');
+  });
+
+  it('applies the redaction hook before saving fixtures', async () => {
+    const base = makeBaseTransport();
+    (base.getAccount as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 'GABC',
+      signatures: ['signed-envelope'],
+    });
+    const transport = ReplayTransport.record(base, undefined, {
+      redactEntry: (entry) => ({
+        ...entry,
+        response: { ...(entry.response as object), signatures: [] },
+      }),
+    });
+    const directory = await mkdtemp(join(tmpdir(), 'sorostream-replay-'));
+    const path = join(directory, 'fixture.json');
+
+    try {
+      await transport.getAccount('GABC');
+      await transport.save(path);
+
+      const fixture = JSON.parse(await readFile(path, 'utf8')) as FixtureFile;
+      expect(fixture.entries[0]!.response).toEqual({ id: 'GABC', signatures: [] });
+      expect(transport.getEntries()[0]!.response).toEqual({
+        id: 'GABC',
+        signatures: ['signed-envelope'],
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it('getEntries returns a copy (mutation-safe)', async () => {
@@ -272,6 +307,116 @@ describe('ReplayTransport.replay – playback mode', () => {
   });
 });
 
+// ── Sequential vs parallel replay (issue #544) ─────────────────────────────
+
+describe('ReplayTransport.replay – sequential vs parallel (issue #544)', () => {
+  it('defaults to sequential and resolves concurrent calls in recorded order', async () => {
+    const fixture = makeFixture([
+      { method: 'getAccount', request: {}, response: { id: 'GABC', sequence: '1' } },
+      { method: 'getAccount', request: {}, response: { id: 'GABC', sequence: '2' } },
+      { method: 'getAccount', request: {}, response: { id: 'GABC', sequence: '3' } },
+    ]);
+
+    const transport = ReplayTransport.replay(fixture);
+
+    const [first, second, third] = await Promise.all([
+      transport.getAccount('G1'),
+      transport.getAccount('G2'),
+      transport.getAccount('G3'),
+    ]);
+
+    expect((first as { sequence: string }).sequence).toBe('1');
+    expect((second as { sequence: string }).sequence).toBe('2');
+    expect((third as { sequence: string }).sequence).toBe('3');
+  });
+
+  it('preserves recorded order across interleaved methods under concurrency', async () => {
+    const fixture = makeFixture([
+      { method: 'getHealth', request: {}, response: { status: 'healthy' } },
+      { method: 'getAccount', request: {}, response: { id: 'G1', sequence: '1' } },
+      { method: 'getHealth', request: {}, response: { status: 'degraded' } },
+    ]);
+
+    const transport = ReplayTransport.replay(fixture);
+
+    const firstHealth = transport.getHealth();
+    const firstAccount = transport.getAccount('G1');
+    const secondHealth = transport.getHealth();
+
+    const [h1, a1, h2] = await Promise.all([firstHealth, firstAccount, secondHealth]);
+
+    expect((h1 as { status: string }).status).toBe('healthy');
+    expect((a1 as { id: string }).id).toBe('G1');
+    expect((h2 as { status: string }).status).toBe('degraded');
+  });
+
+  it('explicit sequential: true behaves identically to the default', async () => {
+    const fixture = makeFixture([
+      { method: 'getAccount', request: {}, response: { id: 'GABC', sequence: '1' } },
+      { method: 'getAccount', request: {}, response: { id: 'GABC', sequence: '2' } },
+    ]);
+
+    const transport = ReplayTransport.replay(fixture, { sequential: true });
+
+    const [first, second] = await Promise.all([
+      transport.getAccount('G1'),
+      transport.getAccount('G2'),
+    ]);
+
+    expect((first as { sequence: string }).sequence).toBe('1');
+    expect((second as { sequence: string }).sequence).toBe('2');
+  });
+
+  it('serialises different methods (getHealth then simulateTransaction) in recorded order', async () => {
+    const fixture = makeFixture([
+      { method: 'getHealth', request: {}, response: { status: 'healthy' } },
+      {
+        method: 'simulateTransaction',
+        request: { xdr: 'sim-xdr' },
+        response: { latestLedger: 100 },
+      },
+    ]);
+
+    const transport = ReplayTransport.replay(fixture);
+    const settled: string[] = [];
+    const fakeTx = { toXDR: () => 'sim-xdr' } as unknown as Parameters<
+      RpcTransportAdapter['simulateTransaction']
+    >[0];
+
+    const health = transport.getHealth().then((r) => {
+      settled.push('getHealth');
+      return r;
+    });
+    const simulation = transport.simulateTransaction(fakeTx).then((r) => {
+      settled.push('simulateTransaction');
+      return r;
+    });
+
+    const [h, s] = await Promise.all([health, simulation]);
+
+    expect((h as { status: string }).status).toBe('healthy');
+    expect((s as { latestLedger: number }).latestLedger).toBe(100);
+    expect(settled).toEqual(['getHealth', 'simulateTransaction']);
+  });
+
+  it('sequential: false enables parallel replay', async () => {
+    const fixture = makeFixture([
+      { method: 'getHealth', request: {}, response: { status: 'healthy' } },
+      { method: 'getAccount', request: {}, response: { id: 'G1', sequence: '1' } },
+    ]);
+
+    const transport = ReplayTransport.replay(fixture, { sequential: false });
+
+    const [health, account] = await Promise.all([
+      transport.getHealth(),
+      transport.getAccount('G1'),
+    ]);
+
+    expect((health as { status: string }).status).toBe('healthy');
+    expect((account as { id: string }).id).toBe('G1');
+  });
+});
+
 // ── ReplayTransport.parse ─────────────────────────────────────────────────
 
 describe('ReplayTransport.parse', () => {
@@ -337,5 +482,97 @@ describe('record → toJSON → parse → replay round-trip', () => {
 
     expect((account as { id: string }).id).toBe('GABC');
     expect((health as { status: string }).status).toBe('healthy');
+  });
+});
+
+// ── Issue #732: fixture exhaustion mid-sequence ───────────────────────────
+
+describe('ReplayTransport.replay – fixture exhaustion mid-sequence (issue #732)', () => {
+  it('successfully replays several calls before exhausting, then throws ReplayFixtureError', async () => {
+    // Provide exactly 3 fixtures for getLatestLedger
+    const fixture = makeFixture([
+      {
+        method: 'getLatestLedger',
+        request: {},
+        response: { id: 'l1', sequence: 1, protocolVersion: 21 },
+      },
+      {
+        method: 'getLatestLedger',
+        request: {},
+        response: { id: 'l2', sequence: 2, protocolVersion: 21 },
+      },
+      {
+        method: 'getLatestLedger',
+        request: {},
+        response: { id: 'l3', sequence: 3, protocolVersion: 21 },
+      },
+    ]);
+
+    const transport = ReplayTransport.replay(fixture);
+
+    // First three calls should succeed
+    const r1 = await transport.getLatestLedger();
+    const r2 = await transport.getLatestLedger();
+    const r3 = await transport.getLatestLedger();
+
+    expect((r1 as { sequence: number }).sequence).toBe(1);
+    expect((r2 as { sequence: number }).sequence).toBe(2);
+    expect((r3 as { sequence: number }).sequence).toBe(3);
+
+    // Fourth call exhausts the fixture and must throw ReplayFixtureError
+    await expect(transport.getLatestLedger()).rejects.toBeInstanceOf(ReplayFixtureError);
+  });
+
+  it('ReplayFixtureError message identifies the exhausted method', async () => {
+    const fixture = makeFixture([
+      { method: 'getTransaction', request: { hash: 'abc' }, response: { status: 'SUCCESS' } },
+      { method: 'getTransaction', request: { hash: 'abc' }, response: { status: 'SUCCESS' } },
+    ]);
+
+    const transport = ReplayTransport.replay(fixture);
+
+    await transport.getTransaction('abc');
+    await transport.getTransaction('abc');
+
+    const error = await transport.getTransaction('abc').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ReplayFixtureError);
+    expect((error as ReplayFixtureError).message).toContain('getTransaction');
+  });
+
+  it('prior successful replayed calls are unaffected by later exhaustion', async () => {
+    const fixture = makeFixture([
+      { method: 'getAccount', request: {}, response: { id: 'G1', sequence: '10' } },
+      { method: 'getAccount', request: {}, response: { id: 'G1', sequence: '11' } },
+    ]);
+
+    const transport = ReplayTransport.replay(fixture);
+
+    // Collect the results of the successful calls
+    const first = await transport.getAccount('G1');
+    const second = await transport.getAccount('G1');
+
+    // Exhaust the fixture
+    await expect(transport.getAccount('G1')).rejects.toBeInstanceOf(ReplayFixtureError);
+
+    // Previously obtained values must be unchanged
+    expect((first as { sequence: string }).sequence).toBe('10');
+    expect((second as { sequence: string }).sequence).toBe('11');
+  });
+
+  it('exhaustion of one method does not affect a different method queue', async () => {
+    const fixture = makeFixture([
+      { method: 'getHealth', request: {}, response: { status: 'healthy' } },
+      { method: 'getAccount', request: {}, response: { id: 'GX', sequence: '5' } },
+    ]);
+
+    const transport = ReplayTransport.replay(fixture);
+
+    // Exhaust getHealth
+    await transport.getHealth();
+    await expect(transport.getHealth()).rejects.toBeInstanceOf(ReplayFixtureError);
+
+    // getAccount queue is independent and must still work
+    const account = await transport.getAccount('GX');
+    expect((account as { id: string }).id).toBe('GX');
   });
 });

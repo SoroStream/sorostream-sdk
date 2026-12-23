@@ -7,7 +7,7 @@
  * - Cache is per-client-instance and not shared between instances.
  * - Cache hit, cache miss, and TTL expiry are all covered.
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { nativeToScVal, rpc } from '@stellar/stellar-sdk';
 import { SoroStreamClient } from '../src/SoroStreamClient.js';
 import type { WalletAdapter } from '../src/types.js';
@@ -39,6 +39,9 @@ function viewResult(value: unknown): rpc.Api.SimulateTransactionSuccessResponse 
   return {
     result: { retval: nativeToScVal(value) },
     latestLedger: 100,
+    // isSimulationSuccess() checks for the presence of this field, not its
+    // contents, to distinguish a success response from an error one.
+    transactionData: {},
   } as unknown as rpc.Api.SimulateTransactionSuccessResponse;
 }
 
@@ -51,7 +54,22 @@ function mockUsdcMetadata(client: SoroStreamClient) {
     .mockResolvedValueOnce(viewResult(7));
 }
 
+let originalPerformanceNow: (() => number) | undefined;
+
+beforeEach(() => {
+  // Store original performance.now
+  originalPerformanceNow = globalThis.performance?.now;
+  // Mock performance.now to return the same as Date.now() when fake timers are active
+  if (globalThis.performance) {
+    globalThis.performance.now = () => Date.now();
+  }
+});
+
 afterEach(() => {
+  // Restore original performance.now
+  if (globalThis.performance && originalPerformanceNow !== undefined) {
+    globalThis.performance.now = originalPerformanceNow;
+  }
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -108,6 +126,51 @@ describe('#203 getTokenMetadata', () => {
 
     expect(a).toEqual(b);
     expect(simulateSpy).toHaveBeenCalledTimes(3); // not 6
+  });
+
+  it('does not cache metadata when an RPC request fails outright (#775)', async () => {
+    const client = makeClient();
+    const simulateSpy = vi
+      .spyOn(client as any, 'simulateOp')
+      .mockResolvedValueOnce(viewResult('USD Coin'))
+      .mockResolvedValueOnce(viewResult('USDC'))
+      .mockRejectedValueOnce(new Error('network unavailable'))
+      .mockResolvedValueOnce(viewResult('USD Coin'))
+      .mockResolvedValueOnce(viewResult('USDC'))
+      .mockResolvedValueOnce(viewResult(7));
+
+    await expect(client.getTokenMetadata(USDC_TOKEN)).rejects.toThrow('network unavailable');
+    expect(simulateSpy).toHaveBeenCalledTimes(3);
+
+    const metadata = await client.getTokenMetadata(USDC_TOKEN);
+    expect(metadata).toEqual({ name: 'USD Coin', symbol: 'USDC', decimals: 7 });
+    expect(simulateSpy).toHaveBeenCalledTimes(6);
+
+    await client.getTokenMetadata(USDC_TOKEN);
+    expect(simulateSpy).toHaveBeenCalledTimes(6);
+  });
+
+  // Issue #684 covers negative caching for unresolved token decimals. This
+  // resolved-but-unavailable result contrasts with the rejected RPC above.
+  it('caches fallback metadata when the decimals RPC completes without a result (#684, #775)', async () => {
+    const client = makeClient();
+    const unresolvedDecimals = {
+      id: 'sim',
+      error: 'Contract does not expose decimals',
+    } as unknown as Parameters<typeof rpc.Api.isSimulationSuccess>[0];
+    const simulateSpy = vi
+      .spyOn(client as any, 'simulateOp')
+      .mockResolvedValueOnce(viewResult('Legacy Token'))
+      .mockResolvedValueOnce(viewResult('LEGACY'))
+      .mockResolvedValueOnce(unresolvedDecimals);
+
+    const metadata = await client.getTokenMetadata(USDC_TOKEN);
+
+    expect(metadata).toEqual({ name: 'Legacy Token', symbol: 'LEGACY', decimals: 7 });
+    expect(simulateSpy).toHaveBeenCalledTimes(3);
+
+    await client.getTokenMetadata(USDC_TOKEN);
+    expect(simulateSpy).toHaveBeenCalledTimes(3);
   });
 
   it('TTL expiry: re-fetches on next access after the cache entry expires', async () => {

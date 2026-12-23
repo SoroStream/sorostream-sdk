@@ -71,6 +71,14 @@ async function main() {
     if (!withinLimit) hasError = true;
   }
 
+  // The ratio check is intentionally skipped — without failing the overall
+  // script — when either core.mjs or index.mjs failed to bundle above.
+  // A missing entry point is already reported as an error via `hasError`;
+  // attempting the ratio arithmetic on `undefined` would only add noise.
+  // This means: if core.mjs bundles fine but index.mjs does not (or vice
+  // versa), every individual size limit that did pass still passes, and the
+  // ratio result is simply omitted from the output.  CI fails because of
+  // the bundle error, not because of a spurious ratio violation.
   if (sizes['core.mjs'] !== undefined && sizes['index.mjs'] !== undefined) {
     const ratio = sizes['core.mjs'] / sizes['index.mjs'];
     const ok = ratio <= CORE_MUST_BE_SMALLER_THAN_INDEX_RATIO;
@@ -88,4 +96,27 @@ async function main() {
   console.log('All entry points are within their bundle size limits.');
 }
 
-main();
+/**
+ * Evaluates the core.mjs / index.mjs ratio guard given a pre-measured sizes
+ * map.  Exported so unit tests can exercise the guard logic without bundling
+ * real dist/ artefacts.
+ *
+ * Returns `null` when either entry is absent from `sizes` (i.e. the guard is
+ * skipped), or an object `{ ratio, ok }` when both entries are present.
+ *
+ * @param {Record<string, number>} sizes
+ * @returns {{ ratio: number; ok: boolean } | null}
+ */
+function evaluateRatioGuard(sizes) {
+  if (sizes['core.mjs'] === undefined || sizes['index.mjs'] === undefined) {
+    return null;
+  }
+  const ratio = sizes['core.mjs'] / sizes['index.mjs'];
+  return { ratio, ok: ratio <= CORE_MUST_BE_SMALLER_THAN_INDEX_RATIO };
+}
+
+module.exports = { evaluateRatioGuard, CORE_MUST_BE_SMALLER_THAN_INDEX_RATIO };
+
+if (require.main === module) {
+  main();
+}

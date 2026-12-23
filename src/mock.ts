@@ -20,6 +20,7 @@
  * ```
  */
 
+import type { PaginatedEvents } from './indexer.js';
 import type {
   BatchCancelResult,
   CancelStreamParams,
@@ -52,8 +53,11 @@ import type {
   OperationExplanation,
   GetStreamsOptions,
   BatchStreamsResult,
+  SimulateStreamResult,
+  StellarAddress,
+  PositiveFlowRate,
 } from './types.js';
-import { streamToJSON, filterStreams } from './utils.js';
+import { streamToJSON, filterStreams, safeClaimable, asPositiveFlowRate } from './utils.js';
 import { InsufficientAmountError, SelfStreamError } from './errors.js';
 import { SoroStreamObservable, shareLatest } from './observable.js';
 
@@ -65,16 +69,15 @@ function nowSec(): number {
 
 function claimableAt(stream: Stream, atSec: number): bigint {
   if (stream.status === 'Cancelled' || stream.status === 'Completed') return 0n;
-  // Enforce lockUntil: no withdrawals until the lock expires
   if (stream.lockUntil !== undefined && atSec < stream.lockUntil) return 0n;
   if (stream.status === 'Paused') {
     const effectiveNow = Math.min(stream.pausedAt ?? atSec, stream.endTime);
     const elapsed = Math.max(0, effectiveNow - stream.lastWithdrawTime);
-    return stream.flowRate * BigInt(elapsed);
+    return safeClaimable(stream.flowRate, BigInt(elapsed), stream.deposit);
   }
   const effectiveNow = Math.min(atSec, stream.endTime);
   const elapsed = Math.max(0, effectiveNow - stream.lastWithdrawTime);
-  return stream.flowRate * BigInt(elapsed);
+  return safeClaimable(stream.flowRate, BigInt(elapsed), stream.deposit);
 }
 
 type Listener = {
@@ -85,14 +88,14 @@ type Listener = {
 export class MockSoroStreamClient {
   private streams = new Map<string, Stream>();
   private listeners = new Map<string, Listener>();
-  private senderKey: string;
+  private senderKey: StellarAddress;
 
-  constructor(senderKey = 'GMOCK_SENDER') {
+  constructor(senderKey = 'GMOCK_SENDER_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' as StellarAddress) {
     this.senderKey = senderKey;
   }
 
   /** Override the mock's current "sender" address (simulates wallet.getPublicKey). */
-  setSender(address: string): void {
+  setSender(address: StellarAddress): void {
     this.senderKey = address;
   }
 
@@ -113,7 +116,19 @@ export class MockSoroStreamClient {
     });
   }
 
+  private readonly history: StreamEvent[] = [];
+
+  /**
+   * Events recorded for a stream, oldest first: the same order the
+   * indexer-backed client returns them in (ascending ledger) (#1077).
+   */
+  async getStreamHistory(streamId: string): Promise<PaginatedEvents> {
+    const events = this.history.filter((e) => e.streamId === streamId);
+    return { events, cursor: '', hasMore: false, latestLedger: 0 };
+  }
+
   private emit(event: StreamEvent): void {
+    this.history.push(event);
     for (const listener of this.listeners.values()) {
       if (listener.filter(event)) listener.callback(event);
     }
@@ -134,12 +149,12 @@ export class MockSoroStreamClient {
       return {
         dryRun: true,
         simulated: true,
-        expectedFee: "100",
-        minResourceFee: "100",
+        expectedFee: '100',
+        minResourceFee: '100',
         result: {
-          id: "mock-sim-id",
+          id: 'mock-sim-id',
           events: [],
-          minResourceFee: "100",
+          minResourceFee: '100',
         } as any,
         params,
       } as any;
@@ -155,7 +170,6 @@ export class MockSoroStreamClient {
         minResourceFee: 100,
       } as any;
     }
-    if (params.amount <= 0n) throw new Error('Amount must be > 0');
     if (params.durationSeconds <= 0) throw new Error('Duration must be > 0');
     const mockNow = nowSec();
     const startTimeParam =
@@ -172,7 +186,7 @@ export class MockSoroStreamClient {
 
     const id = String(nextId++);
     const now = nowSec();
-    const flowRate = params.amount / BigInt(params.durationSeconds);
+    const flowRate = (params.amount / BigInt(params.durationSeconds)) as PositiveFlowRate;
     const stream: Stream = {
       id,
       sender: this.senderKey,
@@ -200,6 +214,44 @@ export class MockSoroStreamClient {
       data: { sender: stream.sender, recipient: stream.recipient },
     });
     return { streamId: id, txHash: `mock-tx-create-${id}` };
+  }
+
+  async simulateStream(params: CreateStreamParams): Promise<SimulateStreamResult> {
+    if (params.amount <= 0n || params.durationSeconds <= 0) {
+      return {
+        fee: 0,
+        footprint: { readOnly: [], readWrite: [] },
+        isValid: false,
+        error: 'Invalid stream parameters',
+      };
+    }
+    return {
+      fee: 100,
+      footprint: { readOnly: [], readWrite: [] },
+      isValid: true,
+    };
+  }
+
+  async lockUntil(streamId: string, timestamp: Date): Promise<{ txHash: string }> {
+    const stream = this.streams.get(streamId);
+    if (!stream) throw new Error(`Stream not found: ${streamId}`);
+    const lockUntilSec = Math.floor(timestamp.getTime() / 1000);
+    if (stream.lockUntil !== undefined && stream.lockUntil >= lockUntilSec) {
+      throw new Error(
+        `Stream ${streamId} is already locked until ${stream.lockUntil} (requested: ${lockUntilSec})`,
+      );
+    }
+    const now = nowSec();
+    this.streams.set(streamId, { ...stream, lockUntil: lockUntilSec });
+    this.emit({
+      type: 'StreamLocked',
+      streamId,
+      txHash: `mock-tx-lock-${streamId}-${now}`,
+      ledger: 0,
+      timestamp: now,
+      data: { lockUntil: lockUntilSec },
+    });
+    return { txHash: `mock-tx-lock-${streamId}-${now}` };
   }
 
   async withdraw(
@@ -276,9 +328,14 @@ export class MockSoroStreamClient {
     const stream = this.streams.get(params.streamId);
     if (!stream) throw new Error(`Stream not found: ${params.streamId}`);
     if (stream.status !== 'Active') throw new Error('Stream is not active');
+    const now = nowSec();
+    if (stream.lockUntil !== undefined && now < stream.lockUntil) {
+      throw new Error(
+        `Stream ${params.streamId} is locked until ${stream.lockUntil} (now: ${now})`,
+      );
+    }
 
     this.streams.set(params.streamId, { ...stream, status: 'Cancelled' });
-    const now = nowSec();
     this.emit({
       type: 'StreamCancelled',
       streamId: params.streamId,
@@ -352,6 +409,18 @@ export class MockSoroStreamClient {
     return this.topUp({ streamId, amount });
   }
 
+  /**
+   * Mock implementation of batch cancellation.
+   *
+   * Behavior is all-or-nothing and differs from a per-item result model:
+   * streams are processed in order, and the first missing or non-Active stream
+   * throws immediately. Streams processed before that point stay cancelled,
+   * and the remaining IDs are not processed. On success, a single result is
+   * returned whose `streamIds` contains every ID in the batch.
+   *
+   * Callers that need per-stream success/failure should cancel streams
+   * individually instead of relying on this mock.
+   */
   async batchCancel(streamIds: string[], _batchSize = 8): Promise<BatchCancelResult[]> {
     const results: BatchCancelResult[] = [];
     for (const id of streamIds) {
@@ -378,9 +447,27 @@ export class MockSoroStreamClient {
     if (!stream) throw new Error(`Stream not found: ${params.streamId}`);
     if (stream.status !== 'Active') throw new Error('Stream is not active');
 
-    const streamedSoFar = stream.flowRate * BigInt(nowSec() - stream.startTime);
-    const remaining = stream.deposit - streamedSoFar;
-    const newEndTime = nowSec() + Number(remaining / params.newFlowRate);
+    const now = nowSec();
+    const streamedSoFar = safeClaimable(
+      stream.flowRate,
+      BigInt(Math.max(0, now - stream.startTime)),
+      stream.deposit,
+    );
+    const remaining = stream.deposit > streamedSoFar ? stream.deposit - streamedSoFar : 0n;
+
+    // Nothing left to stream: the stream has effectively ended, so mark it
+    // Completed (ending now) instead of leaving it Active with a past end time. (Issue #978)
+    if (remaining === 0n) {
+      this.streams.set(params.streamId, {
+        ...stream,
+        flowRate: params.newFlowRate,
+        endTime: now,
+        status: 'Completed',
+      });
+      return { txHash: `mock-tx-update-fr-${params.streamId}` };
+    }
+
+    const newEndTime = now + Number(remaining / params.newFlowRate);
 
     this.streams.set(params.streamId, {
       ...stream,
@@ -420,10 +507,7 @@ export class MockSoroStreamClient {
 
   private streamDelegates = new Map<string, Set<string>>();
 
-  async grantDelegate(
-    streamId: string,
-    delegate: string,
-  ): Promise<{ txHash: string }> {
+  async grantDelegate(streamId: string, delegate: string): Promise<{ txHash: string }> {
     if (!this.streams.has(streamId)) throw new Error(`Stream not found: ${streamId}`);
     if (!this.streamDelegates.has(streamId)) {
       this.streamDelegates.set(streamId, new Set());
@@ -432,10 +516,7 @@ export class MockSoroStreamClient {
     return { txHash: `mock-tx-grant-stream-delegate-${streamId}-${delegate}` };
   }
 
-  async revokeDelegateFromStream(
-    streamId: string,
-    delegate: string,
-  ): Promise<{ txHash: string }> {
+  async revokeDelegateFromStream(streamId: string, delegate: string): Promise<{ txHash: string }> {
     if (!this.streams.has(streamId)) throw new Error(`Stream not found: ${streamId}`);
     this.streamDelegates.get(streamId)?.delete(delegate);
     return { txHash: `mock-tx-revoke-stream-delegate-${streamId}-${delegate}` };
@@ -504,12 +585,18 @@ export class MockSoroStreamClient {
       throw new Error('Ratio numerator must be less than denominator');
     }
 
-    // Cancel the original stream
-    this.streams.set(params.streamId, { ...stream, status: 'Cancelled' });
-
     const now = nowSec();
     const remainingDuration = stream.endTime - Math.max(now, stream.lastWithdrawTime);
-    const remainingBalance = stream.flowRate * BigInt(Math.max(0, remainingDuration));
+    // Splitting a stream that is already at or past its end time has nothing
+    // to divide; reject it before the original stream is touched. (Issue #979)
+    if (remainingDuration <= 0) {
+      throw new Error('Cannot split a stream with no remaining duration');
+    }
+    const remainingBalance = safeClaimable(
+      stream.flowRate,
+      BigInt(remainingDuration),
+      stream.deposit,
+    );
 
     // Calculate split amounts based on ratio
     const ratioA = BigInt(params.ratioNumerator);
@@ -519,8 +606,13 @@ export class MockSoroStreamClient {
     const amountA = (remainingBalance * ratioA) / totalRatio;
     const amountB = (remainingBalance * ratioB) / totalRatio;
 
-    const flowRateA = amountA / BigInt(Math.max(1, remainingDuration));
-    const flowRateB = amountB / BigInt(Math.max(1, remainingDuration));
+    // asPositiveFlowRate enforces the PositiveFlowRate invariant at runtime
+    // rather than an unchecked cast; it throws before any state is mutated.
+    const flowRateA = asPositiveFlowRate(amountA / BigInt(remainingDuration));
+    const flowRateB = asPositiveFlowRate(amountB / BigInt(remainingDuration));
+
+    // Cancel the original stream (only after all validation has passed)
+    this.streams.set(params.streamId, { ...stream, status: 'Cancelled' });
 
     const idA = String(nextId++);
     const idB = String(nextId++);
@@ -849,6 +941,14 @@ export class MockSoroStreamClient {
 
   // ── Issue #73: Stream snapshot export / import ───────────────────────────
 
+  /**
+   * Mock implementation of stream snapshot export.
+   *
+   * `vestingProjection` and `history` are always empty placeholders in the mock.
+   * They are not populated even though the mock tracks withdrawals and emits
+   * lifecycle events. A real client may fill these fields, so consumer tests
+   * should not assert on their contents against the mock.
+   */
   async exportStream(streamId: string, cliffSeconds = 0): Promise<StreamSnapshot> {
     const stream = await this.getStream(streamId);
     const claimable = await this.getClaimable(streamId);
@@ -870,7 +970,7 @@ export class MockSoroStreamClient {
     return {
       ...snapshot.stream,
       deposit: BigInt(snapshot.stream.deposit),
-      flowRate: BigInt(snapshot.stream.flowRate),
+      flowRate: asPositiveFlowRate(BigInt(snapshot.stream.flowRate)),
     };
   }
 
@@ -961,7 +1061,7 @@ export class SoroStreamSandbox extends MockSoroStreamClient {
   private scenarios = new Map<string, (...args: any[]) => any>();
   private unexpectedCallPolicy: SandboxUnexpectedCallPolicy = 'allow';
 
-  constructor(senderKey = 'GSANDBOX_SENDER') {
+  constructor(senderKey = 'GSANDBOX_SENDER' as StellarAddress) {
     super(senderKey);
     return new Proxy(this, {
       get(target, prop, receiver) {
@@ -1156,5 +1256,16 @@ export class SoroStreamSandbox extends MockSoroStreamClient {
       () => super.getStreamsByRecipient(recipient, pagination, filter),
       [recipient, pagination, filter],
     );
+  }
+
+  override async lockUntil(streamId: string, timestamp: Date): Promise<{ txHash: string }> {
+    return this.recordAndExecute('lockUntil', () => super.lockUntil(streamId, timestamp), [
+      streamId,
+      timestamp,
+    ]);
+  }
+
+  override async simulateStream(params: CreateStreamParams): Promise<SimulateStreamResult> {
+    return this.recordAndExecute('simulateStream', () => super.simulateStream(params), [params]);
   }
 }

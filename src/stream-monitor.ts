@@ -105,9 +105,16 @@ export interface StreamMonitorConfig {
    */
   lowBalanceThreshold?: bigint;
   /**
+   * Minimum time between repeated `streamLowBalance` alerts for one stream.
+   * Defaults to 0 (no debounce).
+   */
+  lowBalanceDebounceMs?: number;
+  /**
    * Called when the monitor encounters an unrecoverable RPC error for a
    * single stream. The monitor will continue running for other streams.
-   * This is an alternative to subscribing to `"monitorError"` events.
+   * Shorthand for `monitor.on("monitorError", onError)`: it is registered as a
+   * regular `"monitorError"` listener, so it fires *in addition to* (not
+   * instead of) any other `"monitorError"` listeners added via `monitor.on`.
    */
   onError?: (payload: StreamMonitorErrorPayload) => void;
 }
@@ -138,12 +145,19 @@ export interface StreamMonitorFetchers {
  * and fires threshold-based events.
  *
  * Obtain an instance via `client.createStreamMonitor(streamIds, config)`.
+ *
+ * Monitor events use a dedicated, per-instance listener registry (`on()` /
+ * `emit()`), separate from the SDK's `IEventBus` (`src/eventBus.ts`). Events
+ * emitted by a monitor are only delivered to `monitor.on(...)` subscribers —
+ * they are **not** forwarded to the client's configurable `eventBus`, and
+ * `createStreamMonitor` does not accept an existing `IEventBus`.
  */
 export class StreamMonitor {
   private readonly streamIds: string[];
   private readonly pollIntervalMs: number;
   private readonly expiryWarningMs: number;
   private readonly lowBalanceThreshold: bigint | undefined;
+  private readonly lowBalanceDebounceMs: number;
   private readonly fetchers: StreamMonitorFetchers;
 
   /** Last known status per stream, for change detection. */
@@ -152,6 +166,8 @@ export class StreamMonitor {
   private readonly expiringSoonFired = new Set<string>();
   /** Tracks which streams have already fired `streamExpired`. */
   private readonly expiredFired = new Set<string>();
+  /** Last low-balance alert timestamp per stream. */
+  private readonly lastLowBalanceAlertAt = new Map<string, number>();
 
   private intervalId: ReturnType<typeof setInterval> | null = null;
   private stopped = false;
@@ -171,6 +187,7 @@ export class StreamMonitor {
     this.pollIntervalMs = config.pollIntervalMs ?? 15_000;
     this.expiryWarningMs = config.expiryWarningMs ?? 60 * 60 * 1_000;
     this.lowBalanceThreshold = config.lowBalanceThreshold;
+    this.lowBalanceDebounceMs = config.lowBalanceDebounceMs ?? 0;
 
     if (config.onError) {
       this.on('monitorError', config.onError);
@@ -200,6 +217,8 @@ export class StreamMonitor {
     }
     (set as Set<Listener<K>>).add(listener);
     return () => {
+      // Only remove this specific listener; other listeners for the same
+      // event must remain subscribed (issue #878).
       (set as Set<Listener<K>>).delete(listener);
     };
   }
@@ -227,6 +246,7 @@ export class StreamMonitor {
       this.lastStatus.delete(id);
       this.expiringSoonFired.delete(id);
       this.expiredFired.delete(id);
+      this.lastLowBalanceAlertAt.delete(id);
     }
   }
 
@@ -270,7 +290,9 @@ export class StreamMonitor {
     this.abortController = ac;
 
     // Poll all streams concurrently — failure of one must not cancel others.
-    await Promise.allSettled(this.streamIds.map((streamId) => this.pollStream(streamId, ac.signal)));
+    await Promise.allSettled(
+      this.streamIds.map((streamId) => this.pollStream(streamId, ac.signal)),
+    );
   }
 
   private async pollStream(streamId: string, signal?: AbortSignal): Promise<void> {
@@ -326,11 +348,22 @@ export class StreamMonitor {
         return;
       }
       if (claimable < this.lowBalanceThreshold) {
-        this.emit('streamLowBalance', {
-          streamId,
-          claimable,
-          threshold: this.lowBalanceThreshold,
-        });
+        const now = Date.now();
+        const lastAlertAt = this.lastLowBalanceAlertAt.get(streamId);
+        if (
+          this.lowBalanceDebounceMs === 0 ||
+          lastAlertAt === undefined ||
+          now - lastAlertAt >= this.lowBalanceDebounceMs
+        ) {
+          this.lastLowBalanceAlertAt.set(streamId, now);
+          this.emit('streamLowBalance', {
+            streamId,
+            claimable,
+            threshold: this.lowBalanceThreshold,
+          });
+        }
+      } else {
+        this.lastLowBalanceAlertAt.delete(streamId);
       }
     }
   }

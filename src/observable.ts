@@ -37,14 +37,14 @@ export interface Subscription extends Unsubscribable {
 
 /** Consumer of the values produced by an observable. */
 export interface Observer<T> {
-  next?: (value: T) => void;
+  next?: (value: T) => void | PromiseLike<void>;
   error?: (error: unknown) => void;
   complete?: () => void;
 }
 
 /** Observer as seen by a producer: every callback is guaranteed to exist. */
 export interface SubscriberSink<T> {
-  next: (value: T) => void;
+  next: (value: T) => void | Promise<void>;
   error: (error: unknown) => void;
   complete: () => void;
   /** `true` once the sink has been closed and further emissions are ignored. */
@@ -83,6 +83,10 @@ function toTeardownFn(teardown: Teardown): () => void {
  * function again (cold semantics), matching `new Observable()` in RxJS. Use
  * {@link shareLatest} for a hot, reference-counted variant that shares one
  * producer between subscribers and replays the most recent value.
+ *
+ * By default, values are delivered synchronously and async observer callbacks
+ * are not awaited. Use {@link withBackpressure} to bound queued emissions and
+ * await each callback, choosing how overflow is handled.
  */
 export class SoroStreamObservable<T> {
   constructor(private readonly producer: SubscribeFn<T>) {}
@@ -94,7 +98,7 @@ export class SoroStreamObservable<T> {
    * `(next, error, complete)` callbacks.
    */
   subscribe(
-    observerOrNext?: Observer<T> | ((value: T) => void) | null,
+    observerOrNext?: Observer<T> | ((value: T) => void | PromiseLike<void>) | null,
     error?: ((error: unknown) => void) | null,
     complete?: (() => void) | null,
   ): Subscription {
@@ -127,10 +131,21 @@ export class SoroStreamObservable<T> {
       get closed() {
         return closed;
       },
-      next: (value: T) => {
+      next: (value: T): void | Promise<void> => {
         if (closed) return;
         try {
-          observer.next?.(value);
+          const result = observer.next?.(value);
+          if (result && typeof result.then === 'function') {
+            return Promise.resolve(result).then(
+              () => {},
+              (err: unknown) => {
+                if (closed) return;
+                closed = true;
+                runTeardown();
+                reportUncaught(observer, err);
+              },
+            );
+          }
         } catch (err) {
           // A throwing consumer terminates only its own subscription.
           closed = true;
@@ -264,6 +279,89 @@ export class SoroStreamObservable<T> {
   }
 
   /**
+   * Applies a bounded buffering backpressure strategy (issue #792).
+   *
+   * When emissions exceed `options.maxBufferSize`:
+   * - `'drop-oldest'`: discards the oldest buffered item to accommodate the newest.
+   * - `'drop-newest'`: discards the incoming item when the buffer is full.
+   *
+   * In both cases, if `onDrop` is provided, it is invoked with details of the dropped item(s).
+   */
+  withBackpressure(options: BackpressureOptions<T>): SoroStreamObservable<T> {
+    const { maxBufferSize, strategy, onDrop } = options;
+    if (maxBufferSize <= 0) throw new Error('maxBufferSize must be > 0');
+
+    return new SoroStreamObservable<T>((sink) => {
+      const buffer: T[] = [];
+      let draining = false;
+      let upstreamCompleted = false;
+
+      async function drain(): Promise<void> {
+        try {
+          while (buffer.length > 0 && !sink.closed) {
+            const item = buffer.shift()!;
+            await sink.next(item);
+          }
+        } finally {
+          draining = false;
+          if (upstreamCompleted && buffer.length === 0 && !sink.closed) {
+            sink.complete();
+          }
+        }
+      }
+
+      function scheduleDrain(): void {
+        if (draining) return;
+        draining = true;
+        queueTask(() => void drain());
+      }
+
+      const sub = this.subscribe({
+        next: (value: T) => {
+          if (sink.closed) return;
+          if (buffer.length >= maxBufferSize) {
+            if (strategy === 'drop-oldest') {
+              const dropped = buffer.shift()!;
+              onDrop?.({
+                strategy: 'drop-oldest',
+                droppedCount: 1,
+                droppedItems: [dropped],
+              });
+              buffer.push(value);
+            } else {
+              onDrop?.({
+                strategy: 'drop-newest',
+                droppedCount: 1,
+                droppedItems: [value],
+              });
+            }
+          } else {
+            buffer.push(value);
+          }
+          scheduleDrain();
+        },
+        error: (err: unknown) => {
+          buffer.length = 0;
+          sink.error(err);
+        },
+        complete: () => {
+          upstreamCompleted = true;
+          if (buffer.length === 0) {
+            sink.complete();
+          } else {
+            scheduleDrain();
+          }
+        },
+      });
+
+      return () => {
+        buffer.length = 0;
+        sub.unsubscribe();
+      };
+    });
+  }
+
+  /**
    * Returns itself, satisfying the Observable interop protocol consumed by
    * RxJS's `from()`, `zen-observable`, and any other spec-compliant library.
    *
@@ -324,6 +422,31 @@ export interface ShareLatestOptions {
  * This is what makes `observeStream()` safe to call from many components: one
  * poll loop feeds every subscriber, and it is torn down as soon as the last
  * one unsubscribes.
+ *
+ * ### Reset-on-refcount-zero behaviour
+ * When the subscriber count drops to zero the internal state is reset
+ * **immediately and synchronously**: the upstream producer is torn down,
+ * `hasValue` is cleared, and the cached `latest` value is discarded.  A new
+ * subscriber arriving after that point starts the producer fresh and receives
+ * no replay — it must wait for the first emission from the new producer run.
+ *
+ * **This matters for `observeStream()` consumers.** Every observable returned
+ * by `observeStream()` is built on `shareLatest`, so the following patterns
+ * will lose the previously replayed value:
+ *
+ * - **React StrictMode double-invoke** — React unmounts and immediately
+ *   remounts every component in development mode.  Between the unmount and
+ *   the remount the refcount hits zero, the producer tears down, and the next
+ *   mount must wait for the first poll before rendering data.
+ *
+ * - **Fast route changes** — navigating away from a view and back within a
+ *   single event-loop tick causes the same transient zero-refcount teardown.
+ *
+ * To preserve the last value across a brief zero-refcount gap, wrap the
+ * observable at the call site with a small replay buffer (e.g. using
+ * `shareReplay(1)` from RxJS, or by keeping a stable subscription alive in a
+ * top-level service / React context) so that the refcount never actually
+ * reaches zero during the remount window.
  */
 export function shareLatest<T>(
   producer: SubscribeFn<T>,
@@ -394,4 +517,36 @@ export function shareLatest<T>(
       if (sinks.size === 0) reset();
     };
   });
+}
+
+/** Backpressure dropping strategy when a buffer is overwhelmed (issue #792). */
+export type BackpressureStrategy = 'drop-oldest' | 'drop-newest';
+
+/** Notification emitted when buffered events are dropped under backpressure (issue #792). */
+export interface BackpressureDropEvent<T> {
+  /** Strategy used when the drop occurred. */
+  strategy: BackpressureStrategy;
+  /** Number of events dropped in this event. */
+  droppedCount: number;
+  /** The item(s) that were dropped. */
+  droppedItems: T[];
+}
+
+/** Configuration options for backpressure management (issue #792). */
+export interface BackpressureOptions<T> {
+  /** Maximum number of items the buffer can hold before backpressure drops trigger. */
+  maxBufferSize: number;
+  /** Dropping strategy to apply when buffer exceeds `maxBufferSize`. */
+  strategy: BackpressureStrategy;
+  /** Callback fired whenever items are dropped due to buffer overflow. */
+  onDrop?: (event: BackpressureDropEvent<T>) => void;
+}
+
+/**
+ * Standalone pipeable operator for {@link SoroStreamObservable.withBackpressure} (issue #792).
+ */
+export function withBackpressure<T>(
+  options: BackpressureOptions<T>,
+): (source: SoroStreamObservable<T>) => SoroStreamObservable<T> {
+  return (source: SoroStreamObservable<T>) => source.withBackpressure(options);
 }

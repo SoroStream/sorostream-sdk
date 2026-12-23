@@ -19,15 +19,15 @@
  * const claimable = await mock.getClaimable(streamId);
  * ```
  */
-import type { BatchCancelResult, CancelStreamParams, CloneStreamOverrides, CreateStreamParams, PaginatedStreams, PaginationParams, SetOperatorParams, SplitStreamParams, SplitStreamResult, Stream, StreamBalance, StreamEvent, StreamEventFilter, StreamFilterCriteria, StreamSnapshot, StreamSubscription, SoroStreamPlugin, TopUpParams, TransferStreamParams, PauseStreamParams, ResumeStreamParams, UpdateFlowRateParams, OperatorTopUpParams, WithdrawParams, WriteOptions, GetStreamsOptions, BatchStreamsResult } from './types.js';
+import type { BatchCancelResult, CancelStreamParams, CloneStreamOverrides, CreateStreamParams, PaginatedStreams, PaginationParams, SetOperatorParams, SplitStreamParams, SplitStreamResult, Stream, StreamBalance, StreamEvent, StreamEventFilter, StreamFilterCriteria, StreamSnapshot, StreamSubscription, SoroStreamPlugin, TopUpParams, TransferStreamParams, PauseStreamParams, ResumeStreamParams, UpdateFlowRateParams, OperatorTopUpParams, WithdrawParams, WriteOptions, GetStreamsOptions, BatchStreamsResult, SimulateStreamResult, StellarAddress } from './types.js';
 import { SoroStreamObservable } from './observable.js';
 export declare class MockSoroStreamClient {
     private streams;
     private listeners;
     private senderKey;
-    constructor(senderKey?: string);
+    constructor(senderKey?: StellarAddress);
     /** Override the mock's current "sender" address (simulates wallet.getPublicKey). */
-    setSender(address: string): void;
+    setSender(address: StellarAddress): void;
     /** Directly inject a pre-built stream — useful for testing edge cases. */
     seedStream(stream: Stream): void;
     /** Simulate `seconds` of time passing on a stream by shifting its timestamps backward. */
@@ -35,6 +35,10 @@ export declare class MockSoroStreamClient {
     private emit;
     createStream(params: CreateStreamParams, _signal?: AbortSignal, options?: WriteOptions): Promise<{
         streamId: string;
+        txHash: string;
+    }>;
+    simulateStream(params: CreateStreamParams): Promise<SimulateStreamResult>;
+    lockUntil(streamId: string, timestamp: Date): Promise<{
         txHash: string;
     }>;
     withdraw(params: WithdrawParams, _signal?: AbortSignal, options?: WriteOptions): Promise<{
@@ -63,6 +67,18 @@ export declare class MockSoroStreamClient {
         txHash: string;
         newEndTime: Date;
     }>;
+    /**
+     * Mock implementation of batch cancellation.
+     *
+     * Behavior is all-or-nothing and differs from a per-item result model:
+     * streams are processed in order, and the first missing or non-Active stream
+     * throws immediately. Streams processed before that point stay cancelled,
+     * and the remaining IDs are not processed. On success, a single result is
+     * returned whose `streamIds` contains every ID in the batch.
+     *
+     * Callers that need per-stream success/failure should cancel streams
+     * individually instead of relying on this mock.
+     */
     batchCancel(streamIds: string[], _batchSize?: number): Promise<BatchCancelResult[]>;
     updateFlowRate(params: UpdateFlowRateParams): Promise<{
         txHash: string;
@@ -72,7 +88,7 @@ export declare class MockSoroStreamClient {
     addDelegate(delegate: string): Promise<{
         txHash: string;
     }>;
-    getDelegates(delegator?: string): Promise<string[]>;
+    getDelegates(delegator?: StellarAddress): Promise<string[]>;
     revokeDelegate(delegate: string): Promise<{
         txHash: string;
     }>;
@@ -145,6 +161,14 @@ export declare class MockSoroStreamClient {
         txHash: string;
     }>;
     subscribeEvents(filter: StreamEventFilter, callback: (event: StreamEvent) => void): StreamSubscription;
+    /**
+     * Mock implementation of stream snapshot export.
+     *
+     * `vestingProjection` and `history` are always empty placeholders in the mock.
+     * They are not populated even though the mock tracks withdrawals and emits
+     * lifecycle events. A real client may fill these fields, so consumer tests
+     * should not assert on their contents against the mock.
+     */
     exportStream(streamId: string, cliffSeconds?: number): Promise<StreamSnapshot>;
     importStream(snapshot: StreamSnapshot): Stream;
     use(_plugin: SoroStreamPlugin): this;
@@ -179,7 +203,7 @@ export declare class SoroStreamSandbox extends MockSoroStreamClient {
     private callLog;
     private scenarios;
     private unexpectedCallPolicy;
-    constructor(senderKey?: string);
+    constructor(senderKey?: StellarAddress);
     /** Configures the unexpected call handling policy. */
     setUnexpectedCallPolicy(policy: SandboxUnexpectedCallPolicy): void;
     /** Configures a custom mock handler or scenario for an SDK operation. */
@@ -206,4 +230,9 @@ export declare class SoroStreamSandbox extends MockSoroStreamClient {
     getMultipleStreamBalances(streamIds: string[]): Promise<StreamBalance[]>;
     getStreamsBySender(sender: string, pagination?: PaginationParams, filter?: StreamFilterCriteria): Promise<Stream[] | PaginatedStreams>;
     getStreamsByRecipient(recipient: string, pagination?: PaginationParams, filter?: StreamFilterCriteria): Promise<Stream[] | PaginatedStreams>;
+    lockUntil(streamId: string, timestamp: Date): Promise<{
+        txHash: string;
+    }>;
+    simulateStream(params: CreateStreamParams): Promise<SimulateStreamResult>;
 }
+//# sourceMappingURL=mock.d.ts.map

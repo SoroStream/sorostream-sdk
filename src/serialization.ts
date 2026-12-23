@@ -5,18 +5,25 @@
  * to work with the structured clone algorithm and Web Workers.
  */
 
-import { Account, Contract, Memo, Networks, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
-import type { BuildUnsignedXdrParams, Network, Stream } from "./types.js";
-import { createContractEncoder } from "./contractEncoders.js";
+import { Account, Contract, Networks, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
+import type {
+  BuildUnsignedXdrParams,
+  Network,
+  Stream,
+  StellarAddress,
+  PositiveFlowRate,
+} from './types.js';
+import { createContractEncoder } from './contractEncoders.js';
+import { encodeMemo } from './memo.js';
+import { assertStellarAddress } from './utils.js';
 
 const NETWORK_PASSPHRASES: Record<Network, string> = {
-  mainnet: "Public Global Stellar Network ; September 2015",
-  testnet: "Test SDF Network ; September 2015",
-  futurenet: "Test SDF Future Network ; October 2022",
+  mainnet: 'Public Global Stellar Network ; September 2015',
+  testnet: 'Test SDF Network ; September 2015',
+  futurenet: 'Test SDF Future Network ; October 2022',
 };
 
-const BASE_FEE = "100";
-
+const BASE_FEE = '100';
 
 /**
  * Serialized representation of a Stream with BigInt fields converted to strings.
@@ -38,6 +45,10 @@ export interface SerializedStream {
   autoRenew: boolean;
   pausedAt?: number;
   lockUntil?: number;
+  /** Optional multi-tenant namespace (issue #274). Omitted when the stream has none. */
+  namespace?: string;
+  /** Optional on-chain tag/label for project grouping (issue #433). Omitted when the stream has none. */
+  tag?: string;
 }
 
 /**
@@ -70,6 +81,8 @@ export function serializeStream(stream: Stream): SerializedStream {
     autoRenew: stream.autoRenew,
     ...(stream.pausedAt !== undefined ? { pausedAt: stream.pausedAt } : {}),
     ...(stream.lockUntil !== undefined ? { lockUntil: stream.lockUntil } : {}),
+    ...(stream.namespace !== undefined ? { namespace: stream.namespace } : {}),
+    ...(stream.tag !== undefined ? { tag: stream.tag } : {}),
   };
 }
 
@@ -93,11 +106,11 @@ export function serializeStream(stream: Stream): SerializedStream {
 export function deserializeStream(data: SerializedStream): Stream {
   return {
     id: data.id,
-    sender: data.sender,
-    recipient: data.recipient,
-    token: data.token,
+    sender: data.sender as StellarAddress,
+    recipient: data.recipient as StellarAddress,
+    token: data.token as StellarAddress,
     deposit: BigInt(data.deposit),
-    flowRate: BigInt(data.flowRate),
+    flowRate: BigInt(data.flowRate) as PositiveFlowRate,
     startTime: data.startTime,
     endTime: data.endTime,
     lastWithdrawTime: data.lastWithdrawTime,
@@ -105,6 +118,8 @@ export function deserializeStream(data: SerializedStream): Stream {
     autoRenew: data.autoRenew,
     ...(data.pausedAt !== undefined ? { pausedAt: data.pausedAt } : {}),
     ...(data.lockUntil !== undefined ? { lockUntil: data.lockUntil } : {}),
+    ...(data.namespace !== undefined ? { namespace: data.namespace } : {}),
+    ...(data.tag !== undefined ? { tag: data.tag } : {}),
   };
 }
 
@@ -121,35 +136,37 @@ export function buildUnsignedXdr(
   params: BuildUnsignedXdrParams,
 ): string {
   const sourceAddress =
-    typeof params.sourceAccount === "string"
+    typeof params.sourceAccount === 'string'
       ? params.sourceAccount
       : params.sourceAccount.accountId();
 
   const account =
-    typeof params.sourceAccount === "string"
-      ? new Account(params.sourceAccount, String(params.sequenceNumber ?? "0"))
+    typeof params.sourceAccount === 'string'
+      ? new Account(params.sourceAccount, String(params.sequenceNumber ?? '0'))
       : params.sourceAccount;
 
   const networkPassphrase =
     params.networkPassphrase ??
-    (params.network && params.network in NETWORK_PASSPHRASES ? NETWORK_PASSPHRASES[params.network as Network] : undefined) ??
+    (params.network && params.network in NETWORK_PASSPHRASES
+      ? NETWORK_PASSPHRASES[params.network as Network]
+      : undefined) ??
     Networks.TESTNET;
 
   let op: xdr.Operation;
-  if (typeof operation === "string") {
+  if (typeof operation === 'string') {
     if (!params.contractId) {
-      throw new Error("contractId is required when operation is specified as a string");
+      throw new Error('contractId is required when operation is specified as a string');
     }
     const contract = new Contract(params.contractId);
-    const encoder = createContractEncoder(contract, params.contractVersion ?? "v1");
+    const encoder = createContractEncoder(contract, params.contractVersion ?? 'v1');
     const sender = params.sender ?? sourceAddress;
 
     switch (operation) {
-      case "createStream":
+      case 'createStream':
         op = encoder.createStream(sender, {
-          recipient: params.recipient!,
-          token: params.token!,
-          amount: typeof params.amount === "bigint" ? params.amount : BigInt(params.amount ?? 0),
+          recipient: assertStellarAddress(params.recipient!),
+          token: assertStellarAddress(params.token!),
+          amount: typeof params.amount === 'bigint' ? params.amount : BigInt(params.amount ?? 0),
           durationSeconds: Number(params.durationSeconds ?? 0),
           startTime: params.startTime,
           cliffSeconds: params.cliffSeconds,
@@ -157,59 +174,59 @@ export function buildUnsignedXdr(
           namespace: params.namespace,
         });
         break;
-      case "withdraw":
-        op = encoder.withdraw(String(params.streamId ?? ""), params.recipient ?? sender);
+      case 'withdraw':
+        op = encoder.withdraw(String(params.streamId ?? ''), params.recipient ?? sender);
         break;
-      case "cancelStream":
-        op = encoder.cancelStream(String(params.streamId ?? ""), sender);
+      case 'cancelStream':
+        op = encoder.cancelStream(String(params.streamId ?? ''), sender);
         break;
-      case "topUp":
+      case 'topUp':
         op = encoder.topUp(
-          String(params.streamId ?? ""),
+          String(params.streamId ?? ''),
           sender,
-          typeof params.amount === "bigint" ? params.amount : BigInt(params.amount ?? 0),
+          typeof params.amount === 'bigint' ? params.amount : BigInt(params.amount ?? 0),
         );
         break;
-      case "updateFlowRate":
+      case 'updateFlowRate':
         op = encoder.updateFlowRate(
-          String(params.streamId ?? ""),
+          String(params.streamId ?? ''),
           sender,
-          typeof params.newFlowRate === "bigint"
+          typeof params.newFlowRate === 'bigint'
             ? params.newFlowRate
             : BigInt(params.newFlowRate ?? 0),
         );
         break;
-      case "pauseStream":
-        op = encoder.pauseStream(String(params.streamId ?? ""), sender);
+      case 'pauseStream':
+        op = encoder.pauseStream(String(params.streamId ?? ''), sender);
         break;
-      case "resumeStream":
-        op = encoder.resumeStream(String(params.streamId ?? ""), sender);
+      case 'resumeStream':
+        op = encoder.resumeStream(String(params.streamId ?? ''), sender);
         break;
-      case "transferStream":
-        op = encoder.transferStream(String(params.streamId ?? ""), sender, params.newRecipient!);
+      case 'transferStream':
+        op = encoder.transferStream(String(params.streamId ?? ''), sender, params.newRecipient!);
         break;
-      case "setOperator":
+      case 'setOperator':
         op = encoder.setOperator(
-          String(params.streamId ?? ""),
+          String(params.streamId ?? ''),
           sender,
           params.operator!,
           Boolean(params.approved),
         );
         break;
-      case "operatorCancelStream":
-        op = encoder.operatorCancelStream(String(params.streamId ?? ""), params.operator ?? sender);
+      case 'operatorCancelStream':
+        op = encoder.operatorCancelStream(String(params.streamId ?? ''), params.operator ?? sender);
         break;
-      case "operatorTopUp":
+      case 'operatorTopUp':
         op = encoder.operatorTopUp(
-          String(params.streamId ?? ""),
+          String(params.streamId ?? ''),
           params.operator ?? sender,
-          typeof params.amount === "bigint" ? params.amount : BigInt(params.amount ?? 0),
+          typeof params.amount === 'bigint' ? params.amount : BigInt(params.amount ?? 0),
         );
         break;
-      case "addDelegate":
+      case 'addDelegate':
         op = encoder.addDelegate(params.delegator ?? sender, params.delegate!);
         break;
-      case "revokeDelegate":
+      case 'revokeDelegate':
         op = encoder.revokeDelegate(params.delegator ?? sender, params.delegate!);
         break;
       default:
@@ -225,7 +242,10 @@ export function buildUnsignedXdr(
   });
 
   if (params.memo) {
-    builder = builder.addMemo(Memo.text(params.memo));
+    // Issue #704: validate the 28-byte text limit before the transaction is
+    // built, so an oversized memo fails with SoroStreamMemoError instead of
+    // an opaque XDR encoding failure.
+    builder = builder.addMemo(encodeMemo(params.memo));
   }
 
   builder = builder.addOperation(op);

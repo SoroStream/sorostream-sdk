@@ -7,6 +7,45 @@ import type { StreamRetryPolicy } from './events.js';
 /** Status of a payment stream. */
 export type StreamStatus = 'Active' | 'Cancelled' | 'Completed' | 'Paused';
 
+// ── Branded primitive types ───────────────────────────────────────────────────
+
+/**
+ * A Stellar account (G…) or contract (C…) address that has been validated
+ * against the base-32 checksum format (`/^[GC][A-Z2-7]{55}$/`).
+ *
+ * Obtain a value of this type through {@link assertStellarAddress} or
+ * {@link isStellarAddress}. Plain `string` is intentionally not assignable,
+ * so passing an unvalidated address to any API that expects `StellarAddress`
+ * is a **compile-time error**.
+ *
+ * @example
+ * ```ts
+ * import { assertStellarAddress } from '@sorostream/sdk';
+ *
+ * const token: StellarAddress = assertStellarAddress(process.env.USDC_ADDRESS!);
+ * const { streamId } = await client.createStream({ token, recipient, ... });
+ * ```
+ */
+export type StellarAddress = string & { readonly __stellarAddress: unique symbol };
+
+/**
+ * A strictly-positive (`> 0n`) bigint flow rate in stroops-per-second.
+ *
+ * Obtain a value of this type through {@link asPositiveFlowRate}.
+ * A plain `bigint` — including `0n` and negative values — is intentionally
+ * not assignable, so passing an unvalidated rate to {@link UpdateFlowRateParams}
+ * is a **compile-time error**.
+ *
+ * @example
+ * ```ts
+ * import { asPositiveFlowRate, toStroops } from '@sorostream/sdk';
+ *
+ * const rate: PositiveFlowRate = asPositiveFlowRate(toStroops('10') / 86_400n);
+ * await client.updateFlowRate({ streamId, newFlowRate: rate });
+ * ```
+ */
+export type PositiveFlowRate = bigint & { readonly __positiveFlowRate: unique symbol };
+
 // ── Event types (#1) ─────────────────────────────────────────────────────────
 
 export type StreamEventType =
@@ -18,6 +57,7 @@ export type StreamEventType =
   | 'StreamPaused'
   | 'StreamResumed'
   | 'StreamTransferred'
+  | 'StreamLocked'
   /** Alias emitted by the typed EventEmitter when a withdrawal is confirmed
    * (issue #516). Semantically equivalent to `StreamWithdrawn`. */
   | 'WithdrawalMade';
@@ -48,10 +88,7 @@ export interface SoroStreamEmitter<TData = Record<string, unknown>> {
    * Subscribe to a specific stream lifecycle event by type.
    * Returns a {@link StreamSubscription} — call `.unsubscribe()` to stop.
    */
-  on(
-    eventType: StreamEventType,
-    callback: (event: StreamEvent<TData>) => void,
-  ): StreamSubscription;
+  on(eventType: StreamEventType, callback: (event: StreamEvent<TData>) => void): StreamSubscription;
 
   /**
    * Subscribe to all stream lifecycle events regardless of type.
@@ -168,13 +205,48 @@ export interface MultisigSigner {
 
 // ── Webhook types (#22) ──────────────────────────────────────────────────────
 
+/**
+ * Describes a webhook delivery that gave up after all retries were exhausted
+ * (issue #964). Passed to the `onFailure` callback of `WebhookForwarder` and
+ * `WebhookEmitter`.
+ */
+export interface WebhookDeliveryFailure {
+  /** Endpoint URL the delivery was attempted against. */
+  url: string;
+  /** Total number of attempts made (initial attempt + retries). */
+  attempts: number;
+  /** HTTP status of the last response, or `undefined` if the last attempt threw. */
+  lastStatus?: number;
+  /** Error thrown by the last attempt (e.g. a network error), if any. */
+  lastError?: unknown;
+  /** The payload that could not be delivered (a `StreamEvent` or emitter payload). */
+  payload: unknown;
+}
+
 export interface WebhookConfig {
   url: string;
   headers?: Record<string, string>;
   retries?: number;
   retryDelayMs?: number;
+  /**
+   * Upper bound (ms) on the delay between retry attempts. The exponential
+   * backoff is capped at this value, including jitter. Default: 30000.
+   */
+  maxRetryDelayMs?: number;
   /** Overrides the global `fetch` used to deliver the webhook (issue #199). */
   fetch?: FetchAdapter;
+  /**
+   * HMAC-SHA256 secret for signing payloads (issue #965). When provided, each
+   * request includes an `X-SoroStream-Signature` header containing the hex-encoded
+   * HMAC of the serialised request body, matching `WebhookEmitterConfig.secret`.
+   */
+  secret?: string;
+  /**
+   * Called when a delivery has failed after all retries are exhausted
+   * (issue #964). Errors thrown by the callback are swallowed so they cannot
+   * break event forwarding.
+   */
+  onFailure?: (failure: WebhookDeliveryFailure) => void;
 }
 
 /** A single payment stream as returned by the contract. */
@@ -182,15 +254,15 @@ export interface Stream {
   /** Unique stream identifier. */
   id: string;
   /** Address of the stream creator / payer. */
-  sender: string;
+  sender: StellarAddress;
   /** Address of the stream beneficiary. */
-  recipient: string;
+  recipient: StellarAddress;
   /** SAC token contract address (e.g. USDC). */
-  token: string;
+  token: StellarAddress;
   /** Total token deposit locked in stroops. */
   deposit: bigint;
   /** Tokens released per second in stroops. */
-  flowRate: bigint;
+  flowRate: PositiveFlowRate;
   /** Unix timestamp (seconds) when the stream started. */
   startTime: number;
   /** Unix timestamp (seconds) when the stream ends. */
@@ -222,9 +294,9 @@ export interface CreateStreamParams {
   /** If true, validate parameters and simulate via RPC without submitting (issue #439). */
   dryRun?: boolean;
   /** Beneficiary address. */
-  recipient: string;
+  recipient: StellarAddress;
   /** SAC token contract address. */
-  token: string;
+  token: StellarAddress;
   /** Total amount to stream in stroops. */
   amount: bigint;
   /** Stream duration in seconds. */
@@ -295,6 +367,20 @@ export interface CancelStreamParams {
   streamId: string;
 }
 
+/** Parameters for draining a stream (issue #558). */
+export interface DrainFlowParams {
+  /** Stream ID to drain. */
+  streamId: string;
+}
+
+/** Result of a successful drainFlow operation (issue #558). */
+export interface DrainFlowSuccess {
+  ok: true;
+  cancelTxHash: string;
+  withdrawTxHash: string;
+  amount: string;
+}
+
 /** Parameters for topping up a stream. */
 export interface TopUpParams {
   /** Stream ID to top up. */
@@ -335,6 +421,20 @@ export interface StreamCostBreakdown {
   totalInAsset: string;
 }
 
+export interface SimulateStreamResult {
+  /** Estimated fee in stroops from the simulation response. */
+  fee: number;
+  /** Transaction footprint returned by the Soroban RPC simulation. */
+  footprint: {
+    readOnly: unknown[];
+    readWrite: unknown[];
+  };
+  /** Whether the simulation succeeded. */
+  isValid: boolean;
+  /** Error details when `isValid` is `false`. */
+  error?: string;
+}
+
 /** Result of batch cancellation. */
 export interface BatchCancelResult {
   txHash: string;
@@ -344,7 +444,7 @@ export interface BatchCancelResult {
 /** Parameters for updating a stream's flow rate. */
 export interface UpdateFlowRateParams {
   streamId: string;
-  newFlowRate: bigint;
+  newFlowRate: PositiveFlowRate;
 }
 
 /** Parameters for setting an operator on a stream. */
@@ -363,7 +463,7 @@ export interface OperatorTopUpParams {
 /** Parameters for transferring a stream to a new recipient. */
 export interface TransferStreamParams {
   streamId: string;
-  newRecipient: string;
+  newRecipient: StellarAddress;
 }
 
 /** Parameters for pausing a stream. */
@@ -557,6 +657,16 @@ export interface WalletAdapter {
   signTransaction(xdr: string, network: Network): Promise<string>;
   isConnected(): Promise<boolean>;
   /**
+   * Optional: report the network the wallet itself is currently pointed at
+   * (issue #559). Used by the client during `connect()` to detect a mismatch
+   * between the configured network and the wallet's actual network.
+   *
+   * Adapters that cannot determine the wallet's network (server-side keypair
+   * adapters, etc.) simply omit this method — the client then cannot perform
+   * network-mismatch detection and proceeds without it.
+   */
+  getNetwork?(): Promise<Network>;
+  /**
    * Optional: subscribe to wallet-initiated network changes (issue #215).
    * Called with the new network whenever the connected wallet switches
    * networks mid-session (e.g. the user changes networks in the Freighter
@@ -592,11 +702,11 @@ export interface WalletAdapterSignResult {
 
 /** A single row for bulk stream creation. */
 export interface BulkStreamRow {
-  recipient: string;
+  recipient: StellarAddress;
   amount: bigint;
   durationSeconds: number;
   /** Optional per-row token override. Falls back to BulkCreateOptions.token when omitted. */
-  token?: string;
+  token?: StellarAddress;
   /** Optional cliff duration in seconds for this row (issue #74). Defaults to 0. */
   cliffSeconds?: number;
 }
@@ -604,7 +714,7 @@ export interface BulkStreamRow {
 /** Options for bulkCreateStreams. */
 export interface BulkCreateOptions {
   /** SAC token contract address. Applied as default when a row omits `token`. */
-  token: string;
+  token: StellarAddress;
   /** Whether auto-renew is enabled (default false). */
   autoRenew?: boolean;
   /** Max operations per transaction (default 8). */
@@ -745,9 +855,9 @@ export interface SplitStreamParams {
   /** Denominator of the split ratio (e.g. 100 for 70/100 = 70%). */
   ratioDenominator: number;
   /** First destination address for the split stream. */
-  recipientA: string;
+  recipientA: StellarAddress;
   /** Second destination address for the split stream. */
-  recipientB: string;
+  recipientB: StellarAddress;
 }
 
 /** Result of splitting a stream. */
@@ -1015,7 +1125,7 @@ export interface StreamHealthReport {
 /** Per-recipient aggregate of a set of streams. */
 export interface RecipientAggregate {
   /** Recipient address. */
-  recipient: string;
+  recipient: StellarAddress;
   /** Number of streams targeting this recipient. */
   streamCount: number;
   /** Total deposited in stroops. */
@@ -1159,6 +1269,26 @@ export interface GetActivityLogOptions {
   limit?: number;
   /** Cursor from a previous page for continuation. */
   cursor?: string;
+}
+
+/**
+ * A single entry in a merged multi-stream activity feed (issue #441).
+ * Produced by `subscribeToActivityFeed` when an event arrives for any of the
+ * watched streams.
+ */
+export interface StreamActivityFeedEntry {
+  /** ID of the stream that emitted this event. */
+  streamId: string;
+  /** Type of on-chain event. */
+  type: StreamEventType;
+  /** Transaction hash. */
+  txHash: string;
+  /** Raw ledger number. */
+  ledger: number;
+  /** Unix timestamp (ms) of the ledger close. */
+  timestamp: number;
+  /** Event-specific data payload. */
+  data: Record<string, unknown>;
 }
 
 // ── Issue #73: Stream snapshot export/import ─────────────────────────────────
@@ -1325,6 +1455,8 @@ export interface SoroStreamEventMap {
   'stream.cancelled': StreamCancelledEventPayload;
   'rpc.error': RpcErrorEventPayload;
   walletAdapterChanged: WalletAdapterChangedEventPayload;
+  'wallet:switched': WalletSwitchedEventPayload;
+  'wallet:network-mismatch': WalletNetworkMismatchEventPayload;
   cacheInvalidated: CacheInvalidatedEventPayload;
   requestDeduplicated: RequestDeduplicatedEventPayload;
 }
@@ -1358,6 +1490,40 @@ export interface WalletAdapterChangedEventPayload {
   previousAdapter: WalletAdapter;
 }
 
+/**
+ * Payload emitted on the `"wallet:switched"` event bus event when
+ * {@link SoroStreamClient.setWalletAdapter} replaces the active signing
+ * provider (issue #562).
+ *
+ * In-flight write operations that were initiated under the previous wallet
+ * still complete with that wallet; only new operations use the new one.
+ */
+export interface WalletSwitchedEventPayload {
+  /** Stellar address of the wallet that was replaced. */
+  previous: string | null;
+  /** Stellar address of the newly active wallet. */
+  next: string | null;
+  /** Identifier for the new adapter, if provided. */
+  identifier?: string;
+}
+
+/**
+ * Payload emitted on the `"wallet:network-mismatch"` event bus event when a
+ * connected wallet reports a network that differs from the client's
+ * configured network (issue #559).
+ *
+ * Subscribing to this event lets callers handle the mismatch gracefully
+ * instead of having the SDK throw a {@link NetworkMismatchError}.
+ */
+export interface WalletNetworkMismatchEventPayload {
+  /** The network the client is configured to use. */
+  expected: Network;
+  /** The network the connected wallet is actually on. */
+  actual: Network;
+  /** The adapter whose network was checked. */
+  adapter: WalletAdapter;
+}
+
 /** Configuration options for KmsWalletAdapter (issue #306). */
 export interface KmsWalletAdapterConfig {
   /** The public key (Stellar address) corresponding to the KMS key. */
@@ -1376,12 +1542,20 @@ export interface AlbedoWalletAdapterConfig {
   network?: Network;
 }
 
+export interface WalletConnectV2AdapterConfig {
+  projectId: string;
+  metadata?: Record<string, any>;
+  [key: string]: any;
+}
+
 /** Configuration options for LobstrWalletAdapter (issue #431). */
 export interface LobstrWalletAdapterConfig {
   /** Optional public key pre-configured for the adapter. */
   publicKey?: string;
   /** Optional custom Lobstr provider object or window.lobstr reference. */
   provider?: any;
+  /** Optional WalletConnect v2 config used when the browser extension is absent (issue #561). */
+  walletConnect?: WalletConnectV2AdapterConfig;
 }
 
 /** Configuration options for LedgerWalletAdapter (issue #432). */
@@ -1504,12 +1678,22 @@ export interface SoroStreamClientConfig {
   contractId: string;
   /** Optional custom RPC URL (overrides the default for `network`). */
   rpcUrl?: string;
+  /** Per-network Horizon base URL overrides for history and activity queries. */
+  horizonUrls?: Partial<Record<Network, string>>;
   /** Optional response caching configuration for read-only RPC calls (issue #528). */
   cacheOptions?: CacheConfigOptions;
   /** Optional circuit-breaker configuration for RPC calls. */
   circuitBreaker?: CircuitBreakerOptions;
   /** Maximum time in ms to wait for a transaction to confirm (default: 120000). */
   txTimeoutMs?: number;
+  /**
+   * Per-method timeout overrides in ms (issue #565).
+   * `read` applies to getStream/getClaimable/simulate reads.
+   * `write` applies to create/withdraw/cancel/topUp/etc.
+   * `simulate` applies to simulateTransaction calls.
+   * Each method-specific value falls back to `txTimeoutMs` when omitted.
+   */
+  timeouts?: { read?: number; write?: number; simulate?: number };
   /** Retry policy for read methods (getStream, getClaimable, etc.). */
   readRetry?: Omit<RetryOptions, 'signal'>;
   /** Retry policy for transaction submission RPC calls. */
@@ -1568,6 +1752,24 @@ export interface SoroStreamClientConfig {
   transport?: any;
   /** RPC version setting ('v1' | 'v2' | 'auto'). */
   rpcVersion?: 'v1' | 'v2' | 'auto';
+  /**
+   * Optional structured logger for SDK diagnostic messages (issue #437).
+   *
+   * When provided, the SDK emits `debug` / `info` messages for RPC calls,
+   * retries, and state transitions through this logger. Use `createLogger()`
+   * from `@sorostream/sdk` to construct a ready-to-use logger, or pass any
+   * object that satisfies the `Logger` interface (pino, winston, console, …).
+   *
+   * @example
+   * ```ts
+   * import { SoroStreamClient, createLogger } from '@sorostream/sdk';
+   * const client = new SoroStreamClient({
+   *   contractId: '...',
+   *   logger: createLogger({ minLevel: 'debug' }),
+   * });
+   * ```
+   */
+  logger?: import('./logger.js').Logger;
 }
 
 /** Portfolio statistics aggregated across all of an address's streams. Issue #336. */
@@ -1593,7 +1795,20 @@ export interface IPluginRegistry {
     constraints?: { name?: string; before?: string; after?: string },
   ): void;
   list(): SoroStreamPlugin[];
-  unregister(plugin: SoroStreamPlugin): boolean;
+  unregister(pluginOrName: SoroStreamPlugin | string): boolean;
+  /**
+   * Runs the `before` hook of all registered plugins in topological order.
+   * @param operation - Name of the operation being invoked.
+   * @param context   - Arguments / context for the operation.
+   */
+  runBefore(operation: string, context: MiddlewareContext): Promise<void>;
+  /**
+   * Runs the `after` hook of all registered plugins in topological order.
+   * @param operation - Name of the operation that just completed.
+   * @param context   - Arguments / context for the operation.
+   * @param result    - Return value produced by the operation.
+   */
+  runAfter(operation: string, context: MiddlewareContext, result: unknown): Promise<void>;
 }
 
 /** Partial configuration update accepted by `updateConfig`. */
@@ -1636,6 +1851,44 @@ export interface StreamHealthResult {
   diagnostics: string[];
 }
 
+/** Cost breakdown for a single stream (issue #556). */
+export interface ProjectStreamCost {
+  /** Stream ID. */
+  streamId: string;
+  /** Token contract address. */
+  token: string;
+  /** Projected total cost in stroops (flowRate × duration). */
+  projectedCost: bigint;
+  /** Already withdrawn amount in stroops. */
+  withdrawn: bigint;
+  /** Net remaining cost = projectedCost - withdrawn. */
+  netCost: bigint;
+}
+
+/** Aggregate project cost result (issue #556). */
+export interface ProjectCostResult {
+  /** Total net cost across all streams in stroops. */
+  total: bigint;
+  /** Per-stream cost breakdown. */
+  byStream: ProjectStreamCost[];
+  /** Per-token aggregate. */
+  byToken: TokenAggregate[];
+}
+
+/** Parameters for draining a stream (issue #558). */
+export interface DrainFlowParams {
+  /** Stream ID to drain. */
+  streamId: string;
+}
+
+/** Result of a successful drainFlow operation (issue #558). */
+export interface DrainFlowSuccess {
+  ok: true;
+  cancelTxHash: string;
+  withdrawTxHash: string;
+  amount: string;
+}
+
 /** Parameter options for buildUnsignedXdr helper (issue #438). */
 export interface BuildUnsignedXdrParams {
   /** The deployed contract address (required if operation is a method name string). */
@@ -1675,4 +1928,21 @@ export interface BuildUnsignedXdrParams {
   delegate?: string;
   delegator?: string;
   [key: string]: any;
+}
+
+export interface CreateStreamDryRunResult {
+  dryRun: true;
+  simulated: boolean;
+  expectedFee: string;
+  minResourceFee: string;
+  result: unknown;
+  params: CreateStreamParams;
+}
+
+export type DrainFlowResult = DrainFlowSuccess | DrainFlowPartialFailure;
+
+export interface DrainFlowPartialFailure {
+  ok: false;
+  cancelResult: { txHash: string };
+  withdrawError: Error;
 }

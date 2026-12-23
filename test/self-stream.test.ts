@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SoroStreamClient } from '../src/SoroStreamClient.js';
 import { SelfStreamError } from '../src/errors.js';
+import { getPortfolioStats } from '../src/portfolioAnalytics.js';
 import type { WalletAdapter, CreateStreamParams } from '../src/types.js';
 
 const VALID_CONTRACT = 'CAVTXNC2WCHINDNP4VBLSOQA2667VE3RPQZNGD5TFI4U2QSHTVAC667T';
@@ -78,5 +79,44 @@ describe('Self-stream prevention (issue #232)', () => {
     const { SoroStreamError } = await import('../src/errors.js');
     const error = new SelfStreamError();
     expect(error).toBeInstanceOf(SoroStreamError);
+  });
+});
+
+describe('getPortfolioStats self-stream double-counting contract (issue #1048)', () => {
+  it('counts a self-stream in both sent and received totals without deduplication', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const selfStream = {
+      id: 'self-stream-1',
+      sender: VALID_ACCOUNT_1,
+      recipient: VALID_ACCOUNT_1,
+      token: VALID_TOKEN,
+      amount: 1000n,
+      ratePerSecond: 10n,
+      startTime: now - 100,
+      endTime: now + 100,
+      status: 'active',
+    };
+
+    const fetchSent = vi.fn().mockResolvedValue([selfStream]);
+    const fetchReceived = vi.fn().mockResolvedValue([selfStream]);
+
+    const stats = await getPortfolioStats(VALID_ACCOUNT_1, {
+      fetchSentStreams: fetchSent,
+      fetchReceivedStreams: fetchReceived,
+    });
+
+    // The self-stream is counted in both directions (documented behavior).
+    expect(stats.activeSentCount).toBe(1);
+    expect(stats.activeReceivedCount).toBe(1);
+
+    // It contributes to both outflow and inflow totals.
+    expect(stats.totalMonthlyOutflow).toBeGreaterThan(0n);
+    expect(stats.totalMonthlyInflow).toBeGreaterThan(0n);
+    expect(stats.totalMonthlyOutflow).toBe(stats.totalMonthlyInflow);
+
+    // If a netPosition convenience field is exposed, it must net to zero.
+    if ('netPosition' in stats) {
+      expect((stats as { netPosition?: bigint }).netPosition).toBe(0n);
+    }
   });
 });

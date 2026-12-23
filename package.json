@@ -14,6 +14,7 @@
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -40,6 +41,26 @@
       "import": "./dist/simulator.mjs",
       "require": "./dist/simulator.js"
     },
+    "./core": {
+      "types": "./dist/core.d.ts",
+      "import": "./dist/core.mjs",
+      "require": "./dist/core.js"
+    },
+    "./batch": {
+      "types": "./dist/batch.d.ts",
+      "import": "./dist/batch.mjs",
+      "require": "./dist/batch.js"
+    },
+    "./graphql": {
+      "types": "./dist/graphql.d.ts",
+      "import": "./dist/graphql.mjs",
+      "require": "./dist/graphql.js"
+    },
+    "./address-book": {
+      "types": "./dist/address-book.d.ts",
+      "import": "./dist/address-book.mjs",
+      "require": "./dist/address-book.js"
+    },
     "./schemas/*": "./schemas/*"
   },
   "contracts": {
@@ -47,11 +68,20 @@
     "maxCompatibleVersion": "1.99.99"
   },
   "scripts": {
-    "build": "tsup src/index.ts src/wallets.ts src/mock.ts src/testing.ts src/simulator.ts --format cjs,esm --dts --clean && npm run validate-exports",
+    "build": "tsup src/index.ts src/wallets.ts src/mock.ts src/testing.ts src/simulator.ts src/core.ts src/batch.ts src/graphql.ts src/address-book.ts --format cjs,esm --dts --clean && npm run build:browser && npm run validate-exports",
+    "build:browser": "tsup --config tsup.browser.config.ts",
+    "postbuild": "npm run generate-integrity",
+    "generate-integrity": "node scripts/generate-integrity-manifest.js",
     "test": "vitest run",
+    "test:types": "tsc --noEmit",
+    "test:treeshake": "npm run build && vitest run test/tree_shaking.test.ts",
+    "test:exports": "npm run build && vitest run test/address_book_exports.test.ts",
     "test:watch": "vitest",
+    "test:fuzz": "FC_SEED=588 vitest run test/contract_encoders_fuzz.test.ts",
+    "test:snapshots:update": "vitest run -u test/scval-snapshots.test.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "lint": "tsc --noEmit",
+    "extract-release-notes": "node scripts/extract-release-notes.js",
     "check:changeset": "node scripts/check-changeset.js",
     "generate-schemas": "node scripts/generate-schemas.js",
     "check:schemas": "node scripts/check-schemas.js",
@@ -59,11 +89,13 @@
     "format:check": "prettier --check .",
     "check:changelog": "node scripts/check-changelog-format.js",
     "check:audit": "npm audit --audit-level=high --omit=dev",
-    "build:all": "npm run build && npm run build -w packages/react && npm run build -w packages/cli && npm run build -w packages/react-native && npm run build -w packages/eslint-plugin",
+    "build:all": "npm run build && npm run build -w packages/react && npm run build -w packages/vue && npm run build -w packages/cli && npm run build -w packages/react-native && npm run build -w packages/eslint-plugin",
     "docs": "typedoc",
     "validate-exports": "node scripts/validate-exports.js",
     "test:cjs": "node scripts/cjs-smoke-test.js",
-    "prepublishOnly": "npm run validate-exports"
+    "check:bundle-size": "node scripts/check-bundle-size.js",
+    "prepublishOnly": "npm run validate-exports",
+    "check:circular": "npx madge --circular --extensions ts --ts-config tsconfig.json src"
   },
   "keywords": [
     "stellar",
@@ -86,6 +118,7 @@
     "@types/node": "^22.0.0",
     "fast-check": "^3.22.0",
     "graphql": "^16.14.2",
+    "jsdom": "^25.0.0",
     "prettier": "^3.3.0",
     "rxjs": "^7.8.1",
     "ts-json-schema-generator": "^2.9.0",
@@ -97,7 +130,9 @@
   },
   "files": [
     "dist",
-    "schemas"
+    "schemas",
+    "docs/MIGRATION_V1.md",
+    "SECURITY.md"
   ],
   "repository": {
     "type": "git",

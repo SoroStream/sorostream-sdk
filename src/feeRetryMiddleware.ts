@@ -27,6 +27,20 @@ import type { SoroStreamPlugin, MiddlewareContext } from './types.js';
 /** Soroban RPC result codes that indicate an insufficient fee. */
 const FEE_ERROR_CODES = new Set(['tx_insufficient_fee', 'op_insufficient_fee', 'insufficient_fee']);
 
+/** Error codes that indicate a transient network failure worth retrying. */
+const TRANSIENT_ERROR_CODES = new Set([
+  'econnreset',
+  'econnrefused',
+  'etimedout',
+  'enotfound',
+  'eai_again',
+  'epipe',
+  'timeout',
+  'network_error',
+  'service_unavailable',
+  'internal_error',
+]);
+
 /** Default multiplier applied to the fee on each retry (50% bump). */
 const DEFAULT_BUMP_FACTOR = 1.5;
 
@@ -68,6 +82,19 @@ export interface FeeRetryMiddlewareOptions {
    * @param bumpedFee - The fee (in stroops) that will be used for this attempt.
    */
   onRetry?: (attempt: number, bumpedFee: number) => void;
+
+  /**
+   * Optional callback invoked when the middleware finishes handling a call —
+   * either because it succeeded (after zero or more retries) or because retries
+   * were exhausted / the fee cap was hit.
+   *
+   * Provides the total number of retry attempts consumed, enabling callers to
+   * surface retry telemetry without catching and inspecting errors.
+   *
+   * @param attempts - Total number of retry attempts made (0 = succeeded on first try).
+   * @param succeeded - `true` if the call ultimately succeeded, `false` if retries were exhausted.
+   */
+  onComplete?: (attempts: number, succeeded: boolean) => void;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -129,6 +156,51 @@ function isFeeError(error: unknown): boolean {
 }
 
 /**
+ * Returns `true` when the thrown error looks like a transient network failure
+ * (connection reset/refused, timeout, DNS failure, 5xx, etc.) that is worth
+ * retrying. These retries share the same counter as fee-error retries so the
+ * configured maximum is enforced across the whole retry sequence.
+ */
+function isTransientNetworkError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+
+  const err = error as Record<string, unknown>;
+
+  // Check standard `code` / `name` properties (Node.js / fetch errors)
+  const code =
+    (typeof err['code'] === 'string' ? err['code'] : undefined) ??
+    (typeof err['name'] === 'string' ? err['name'] : undefined);
+
+  if (code && TRANSIENT_ERROR_CODES.has(code.toLowerCase())) return true;
+
+  // Check HTTP status codes surfaced on the error object
+  const status = err['status'] ?? err['statusCode'];
+  if (typeof status === 'number' && status >= 500 && status < 600) return true;
+
+  // Check error message text
+  const message =
+    err instanceof Error ? err.message : typeof err['message'] === 'string' ? err['message'] : '';
+
+  if (typeof message === 'string') {
+    const lower = message.toLowerCase();
+    if (
+      lower.includes('econnreset') ||
+      lower.includes('econnrefused') ||
+      lower.includes('etimedout') ||
+      lower.includes('enotfound') ||
+      lower.includes('network error') ||
+      lower.includes('socket hang up') ||
+      lower.includes('fetch failed') ||
+      lower.includes('timeout')
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Extracts the base fee hint from the error object, if the RPC returns the
  * minimum required fee alongside the rejection. Falls back to `undefined`.
  */
@@ -181,6 +253,7 @@ export function createFeeRetryMiddleware(
   const bumpFactor = options.bumpFactor ?? DEFAULT_BUMP_FACTOR;
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   const onRetry = options.onRetry;
+  const onComplete = options.onComplete;
 
   /**
    * Per-call state stored on the MiddlewareContext args array (index -1 hidden
@@ -216,18 +289,42 @@ export function createFeeRetryMiddleware(
       state.currentFee = 0;
     },
 
+    after(ctx: MiddlewareContext, _result: unknown): void {
+      // Call succeeded — report attempt count to the caller.
+      if (onComplete) {
+        const state = callState.get(ctx.args as object);
+        onComplete(state?.attempts ?? 0, true);
+      }
+    },
+
     async onError(ctx: MiddlewareContext, error: unknown): Promise<void> {
-      if (!isFeeError(error)) {
-        // Not a fee error — let it propagate unchanged
+      const feeError = isFeeError(error);
+      const transientError = !feeError && isTransientNetworkError(error);
+
+      if (!feeError && !transientError) {
+        // Not a retryable error — let it propagate unchanged
         throw error;
       }
 
       const state = getState(ctx);
 
+      // Enforce the configured maximum across the whole retry sequence,
+      // regardless of which failure type triggered each retry.
       if (state.attempts >= maxAttempts) {
-        // Exhausted retries — re-throw the last fee error
+        // Exhausted retries — report and re-throw the original error
+        onComplete?.(state.attempts, false);
         throw error;
       }
+
+      if (transientError) {
+        // Transient network failure — consume a retry from the shared counter
+        // but do not bump the fee.
+        state.attempts += 1;
+        onRetry?.(state.attempts, state.currentFee);
+        throw error;
+      }
+
+      // ── Fee error handling ──────────────────────────────────────────────
 
       // Determine starting fee for the first retry
       if (state.currentFee === 0) {
@@ -241,7 +338,8 @@ export function createFeeRetryMiddleware(
       const bumpedFee = Math.ceil(state.currentFee * bumpFactor);
 
       if (bumpedFee > maxFeeStroops) {
-        // Fee would exceed the cap — stop retrying
+        // Fee would exceed the cap — report and stop retrying
+        onComplete?.(state.attempts, false);
         throw error;
       }
 

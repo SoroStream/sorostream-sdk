@@ -7,11 +7,37 @@
 
 TypeScript SDK for the **SoroStream** payment streaming protocol on Stellar Soroban. Stream USDC by the second for salaries, subscriptions, vesting schedules, and grant disbursements.
 
+📖 **[v1.0.0 Migration Guide](docs/MIGRATION_V1.md)** — upgrading from v0.0.x / v0.1.0? Start here.
+🔐 **[Security Best Practices](SECURITY.md)** — key management, wallet adapters, TLS, rate limiting.
+
 ## Installation
 
+**npm / yarn / pnpm:**
 ```bash
 npm install @sorostream/sdk
 ```
+
+**CDN — Browser Script Tag (no bundler required):**
+```html
+<!-- unpkg -->
+<script src="https://unpkg.com/@sorostream/sdk/dist/sorostream.global.js"></script>
+
+<!-- jsDelivr -->
+<script src="https://cdn.jsdelivr.net/npm/@sorostream/sdk/dist/sorostream.global.js"></script>
+
+<script>
+  // The SDK is available as the global variable `SoroStream`
+  const { SoroStreamClient } = SoroStream;
+  const client = new SoroStreamClient({
+    network: "testnet",
+    contractId: "YOUR_CONTRACT_ID",
+  });
+</script>
+```
+
+> **Tip:** Pin to an exact version in production (e.g., `@sorostream/sdk@1.0.0/dist/sorostream.global.js`)
+> and use Subresource Integrity (SRI). See [SECURITY.md](SECURITY.md) for details.
+
 
 ## Quick Start
 
@@ -44,6 +70,150 @@ const claimable = await client.getClaimable(streamId);
 await client.withdraw({ streamId });
 ```
 
+## Usage Examples
+
+### 1. Create a Stream
+
+```typescript
+import { SoroStreamClient, createFreighterAdapter, toStroops } from "@sorostream/sdk";
+
+async function main() {
+  const walletAdapter = await createFreighterAdapter();
+  const client = new SoroStreamClient({
+    network: "testnet",
+    contractId: "YOUR_CONTRACT_ID",
+    walletAdapter,
+  });
+
+  const { streamId, txHash } = await client.createStream({
+    recipient: "GRECIPIENT_ADDRESS",
+    token: "GUSDC_TOKEN_ADDRESS",
+    amount: toStroops("100"),
+    durationSeconds: 30 * 24 * 60 * 60, // 30 days
+    autoRenew: false,
+  });
+
+  console.log(`Stream created with ID: ${streamId}`);
+}
+
+main().catch(console.error);
+```
+
+### 2. Withdraw from a Stream
+
+```typescript
+import { SoroStreamClient, createFreighterAdapter } from "@sorostream/sdk";
+
+async function main() {
+  const walletAdapter = await createFreighterAdapter();
+  const client = new SoroStreamClient({
+    network: "testnet",
+    contractId: "YOUR_CONTRACT_ID",
+    walletAdapter,
+  });
+
+  // Replace with your stream ID
+  const streamId = "YOUR_STREAM_ID";
+
+  const { txHash, amount } = await client.withdraw({ streamId });
+
+  console.log(`Withdrew ${amount} stroops in transaction: ${txHash}`);
+}
+
+main().catch(console.error);
+```
+
+### 3. List Streams by Sender
+
+```typescript
+import { SoroStreamClient, createFreighterAdapter } from "@sorostream/sdk";
+
+async function main() {
+  const walletAdapter = await createFreighterAdapter();
+  const client = new SoroStreamClient({
+    network: "testnet",
+    contractId: "YOUR_CONTRACT_ID",
+    walletAdapter,
+  });
+
+  const senderAddress = "GSENDER_ADDRESS"; // Replace with the sender's address
+  const streams = await client.getStreamsBySender(senderAddress);
+
+  console.log(`Found ${streams.length} streams for sender ${senderAddress}:`);
+  console.log(streams);
+}
+
+main().catch(console.error);
+```
+
+### 4. Watch Claimable Balance
+
+```typescript
+import { SoroStreamClient, createFreighterAdapter, toStroops, watchClaimable, formatUSDC } from "@sorostream/sdk";
+
+async function main() {
+  const walletAdapter = await createFreighterAdapter();
+  const client = new SoroStreamClient({
+    network: "testnet",
+    contractId: "YOUR_CONTRACT_ID",
+    walletAdapter,
+  });
+
+  // First, create a stream to watch (replace with your own parameters or use an existing streamId)
+  const { streamId } = await client.createStream({
+    recipient: "GRECIPIENT_ADDRESS",
+    token: "GUSDC_TOKEN_ADDRESS",
+    amount: toStroops("100"),
+    durationSeconds: 30 * 24 * 60 * 60, // 30 days
+    autoRenew: false,
+  });
+
+  // Get the stream object (required by watchClaimable)
+  const stream = await client.getStream(streamId);
+
+  // Set up the watcher
+  const unsubscribe = watchClaimable(
+    stream,
+    (balance) => {
+      console.log(`Claimable balance: ${formatUSDC(balance)} USDC`);
+    },
+    {
+      // Optional: adjust the polling interval (default is 1000ms)
+      // intervalMs: 5000,
+    }
+  );
+
+  console.log(`Watching claimable balance for stream ${streamId}. Press Ctrl+C to stop.`);
+
+  // To stop watching later, call: unsubscribe();
+}
+
+main().catch(console.error);
+```
+
+### 5. Cancel a Stream
+
+```typescript
+import { SoroStreamClient, createFreighterAdapter } from "@sorostream/sdk";
+
+async function main() {
+  const walletAdapter = await createFreighterAdapter();
+  const client = new SoroStreamClient({
+    network: "testnet",
+    contractId: "YOUR_CONTRACT_ID",
+    walletAdapter,
+  });
+
+  // Replace with your stream ID
+  const streamId = "YOUR_STREAM_ID";
+
+  const { txHash } = await client.cancelStream({ streamId });
+
+  console.log(`Stream cancelled in transaction: ${txHash}`);
+}
+
+main().catch(console.error);
+```
 ## API Reference
 
 ### `SoroStreamClient`
@@ -70,7 +240,7 @@ await client.withdraw({ streamId });
 | `clearTokenCache(tokenAddress?)` | Clears cached token metadata for one token, or all tokens when omitted |
 | `resolveFederationAddress(name)` | Resolves a federation address (`alice*example.com`) to a G-address. Cached for 5 minutes; returns `null` (never throws) if unresolvable |
 | `onNetworkChanged(cb)` | Subscribes to wallet-initiated network switches. Returns an unsubscribe function |
-| `disconnect()` | Tears down the active RPC transport via its `teardown()` hook, if any (see [CUSTOM_TRANSPORT.md](./CUSTOM_TRANSPORT.md)) |
+| `disconnect()` | Tears down the active RPC transport via its `teardown()` hook, if any (see [CUSTOM_TRANSPORT.md](./docs/CUSTOM_TRANSPORT.md)) |
 
 ### Utilities
 
@@ -96,13 +266,13 @@ await client.withdraw({ streamId });
 | `contractId` | â€” | Deployed stream contract address |
 | `walletAdapter` | â€” | Wallet adapter for signing |
 | `rpcUrl?` | Default per network | Custom RPC URL override; also used for network auto-detection |
-| `transport?` | Wraps `rpc.Server` at `rpcUrl` | Custom `RpcTransportAdapter` for all Soroban RPC calls — see [CUSTOM_TRANSPORT.md](./CUSTOM_TRANSPORT.md) |
+| `transport?` | Wraps `rpc.Server` at `rpcUrl` | Custom `RpcTransportAdapter` for all Soroban RPC calls — see [CUSTOM_TRANSPORT.md](./docs/CUSTOM_TRANSPORT.md) |
 | `txTimeoutMs?` | `120000` | Max time (ms) to wait for transaction confirmation |
 | `checkDuplicate?` | `false` | Heuristic check to warn/block duplicate stream creation |
 | `tokenMetadataTtlMs?` | `600000` | TTL (ms) for cached `getTokenMetadata()` results |
 | `onNetworkChange?` | â€” | Called when the connected wallet switches networks mid-session |
 | `skipPeerCheck?` | `false` | Skips the `@stellar/stellar-sdk` peer version compatibility check |
-| `telemetry?` | `true` | Set to `false` to opt out of any SDK telemetry now and in future releases. No data is collected as of this version. See [TELEMETRY.md](./TELEMETRY.md) for the full policy |
+| `telemetry?` | `true` | Set to `false` to opt out of any SDK telemetry now and in future releases. No data is collected as of this version. See [TELEMETRY.md](./docs/TELEMETRY.md) for the full policy |
 
 All mutation methods (`createStream`, `withdraw`, `cancelStream`, `topUp`) accept an optional `AbortSignal` as the last argument to cancel in-flight transactions.
 
@@ -242,11 +412,11 @@ console.log(`Created ${batches.length} batch(es)`);
 
 | Document | Description |
 |----------|-------------|
-| [Getting Started](./GETTING_STARTED.md) | Step-by-step tutorial from installation to withdrawal |
-| [Plugins](./PLUGINS.md) | Plugin/middleware system reference with worked examples |
-| [Custom Wallet Adapters](./CUSTOM_WALLET_ADAPTERS.md) | How to build adapters for unsupported wallets |
-| [Custom Transport Adapters](./CUSTOM_TRANSPORT.md) | How to route RPC calls through your own transport layer |
-| [Migration from Stellar SDK](./MIGRATION_FROM_STELLAR_SDK.md) | Before/after mapping of common operations |
+| [Getting Started](./docs/GETTING_STARTED.md) | Step-by-step tutorial from installation to withdrawal |
+| [Plugins](./docs/PLUGINS.md) | Plugin/middleware system reference with worked examples |
+| [Custom Wallet Adapters](./docs/CUSTOM_WALLET_ADAPTERS.md) | How to build adapters for unsupported wallets |
+| [Custom Transport Adapters](./docs/CUSTOM_TRANSPORT.md) | How to route RPC calls through your own transport layer |
+| [Migration from Stellar SDK](./docs/MIGRATION_FROM_STELLAR_SDK.md) | Before/after mapping of common operations |
 | [Stream State Machine](./docs/state-machine.md) | Mermaid diagram of all stream states and valid / invalid transitions |
 | [Rate Limiting](./docs/rate-limiting.md) | Default polling intervals, network call frequency, and tuning advice |
 | [linear-vesting.ts](./examples/linear-vesting.ts) | Constant-rate stream with no cliff |

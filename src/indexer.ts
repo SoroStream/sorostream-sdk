@@ -1,9 +1,14 @@
-import { rpc, scValToNative, nativeToScVal, xdr } from '@stellar/stellar-sdk';
+import { rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
 import type { RpcTransportAdapter } from './transport.js';
+import { cachedScValBase64 } from './scValCache.js';
+import { safeBigInt, safeIdString } from './utils.js';
 
 function toBigInt(val: unknown): bigint {
   if (typeof val === 'bigint') return val;
-  if (typeof val === 'number') return BigInt(val);
+  if (typeof val === 'number') {
+    if (!Number.isSafeInteger(val)) return safeBigInt(val);
+    return BigInt(val);
+  }
   if (typeof val === 'string') return BigInt(val);
   return 0n;
 }
@@ -131,7 +136,7 @@ export class StreamIndexer {
     const eventTypes = ['StreamCreated', 'StreamWithdrawn', 'StreamCancelled'] as const;
 
     const topics: string[][] = eventTypes.map((eventType) => {
-      return [nativeToScVal(eventType, { type: 'symbol' }).toXDR('base64')];
+      return [cachedScValBase64(eventType, 'symbol')];
     });
 
     const request: rpc.Server.GetEventsRequest = {
@@ -158,9 +163,16 @@ export class StreamIndexer {
       .filter((e): e is StreamEvent => e !== null);
 
     const lastEvent = events[events.length - 1];
-    const nextCursor = lastEvent ? (lastEvent.pagingToken || lastEvent.id || response.cursor) : response.cursor;
+    const nextCursor = lastEvent
+      ? lastEvent.pagingToken || lastEvent.id || response.cursor
+      : response.cursor;
     const limit = filter.limit ?? 100;
-    const hasMore = events.length >= limit;
+    // Base hasMore on the raw RPC response size, not the post-filter events
+    // array. If the server returned exactly `limit` raw events but some were
+    // filtered out above (not inSuccessfulContractCall, unparseable, or
+    // non-matching filter), the filtered array is shorter than `limit` even
+    // though more events may exist on the server past this page.
+    const hasMore = response.events.length >= limit;
 
     return {
       events,
@@ -208,7 +220,15 @@ export class StreamIndexer {
 
     switch (eventType) {
       case 'StreamCreated': {
-        const streamId = String(rawData['id'] ?? '');
+        // StreamCreated's contract event doesn't carry the new stream's id as
+        // a topic (the id doesn't exist yet when the topics are chosen) — it
+        // is only present in the event's decoded value payload. Withdrawn and
+        // Cancelled fire against an existing stream, so the contract puts the
+        // id in topic[1] for cheap server-side filtering. Both paths run the
+        // same scValToNative + safeIdString conversion, so they produce the
+        // same string format for the same underlying u64 id (see the
+        // StreamCreated-vs-Withdrawn/Cancelled id-format parity test).
+        const streamId = rawData['id'] != null ? safeIdString(rawData['id']) : '';
         if (filter.streamId && streamId !== filter.streamId) return null;
         if (filter.sender && String(rawData['sender'] ?? '') !== filter.sender) return null;
         if (filter.recipient && String(rawData['recipient'] ?? '') !== filter.recipient)
@@ -266,7 +286,7 @@ export class StreamIndexer {
     const scVal = topic[1];
     if (!scVal) return '';
     try {
-      return String(scValToNative(scVal));
+      return safeIdString(scValToNative(scVal));
     } catch {
       return '';
     }

@@ -1,3 +1,111 @@
+/**
+ * Gas / fee profiler for SoroStream contract operations.
+ *
+ * ## Fee Model Background
+ *
+ * Every Soroban transaction on Stellar pays **two distinct fee components**:
+ *
+ * ### 1. Inclusion Fee (`BASE_FEE` / classic fee)
+ *
+ * The inclusion fee is the classic Stellar transaction fee paid to validators
+ * for including the transaction in a ledger.  It is denominated in **stroops**
+ * (1 XLM = 10 000 000 stroops) and calculated as:
+ *
+ * ```
+ * inclusionFee = feePerOperation × numberOfOperations
+ * ```
+ *
+ * In practice, the SDK submits single-operation transactions, so the inclusion
+ * fee equals one `BASE_FEE` (currently 100 stroops = 0.000 01 XLM).  Surge
+ * pricing may raise this during periods of high network congestion.
+ *
+ * ### 2. Resource Fee (`minResourceFee` / Soroban fee)
+ *
+ * The resource fee covers the on-chain *compute* consumed by the smart contract
+ * execution.  It is itself composed of several sub-components (charged in
+ * stroops) that the RPC node computes during simulation:
+ *
+ * | Sub-component | What it covers |
+ * |---|---|
+ * | CPU instructions | Wasm execution time (`cpuInsns`) |
+ * | Memory | Peak working-set bytes allocated by the contract |
+ * | Ledger reads | `readOnly` ledger entries accessed |
+ * | Ledger writes | `readWrite` ledger entries mutated or created |
+ * | Historical storage | Long-term archival / TTL extension of contract state |
+ * | Events / return value | XDR bytes emitted as events or return data |
+ * | Transaction size | Byte-length of the envelope submitted to the network |
+ *
+ * The simulation response exposes the pre-computed total as
+ * `SimulateTransactionSuccessResponse.minResourceFee` (a string of stroops).
+ * The profiler surfaces this value in {@link SimulationProfile.minFee}.
+ *
+ * > **Important:** `minFee` in a {@link SimulationProfile} represents the
+ * > *minimum resource fee* estimated by the RPC node for that specific
+ * > simulation.  It does **not** include the inclusion fee.  The total
+ * > amount the account pays is:
+ * >
+ * > ```
+ * > totalFee = inclusionFee + minResourceFee
+ * > ```
+ * >
+ * > When constructing a real transaction you must add at least `BASE_FEE`
+ * > (100 stroops) on top of `minResourceFee`.
+ *
+ * ### Interpreting Profiler Output — Worked Example
+ *
+ * ```ts
+ * const profiler = new GasProfiler({
+ *   network: 'testnet',
+ *   contractId: 'CA...',
+ *   publicKey: 'GA...',
+ * });
+ *
+ * const profile = await profiler.profileCreateStream({
+ *   sender:          'GA...',
+ *   recipient:       'GB...',
+ *   token:           'GC...',
+ *   amount:          BigInt('1000000000'), // 100 XLM in stroops
+ *   durationSeconds: 86400,               // 1 day
+ *   autoRenew:       false,
+ * });
+ *
+ * // Example output (representative, not guaranteed):
+ * // profile.minFee            → "2847"   (stroops; resource fee only)
+ * // profile.ledgerReads       → 4        (readOnly + readWrite keys)
+ * // profile.ledgerWrites      → 2        (readWrite keys)
+ * // profile.cpuInstructions   → "0"      (set to "0" – see note below)
+ *
+ * // Total fee for a real submission (stroops):
+ * const totalFee = 100 + Number(profile.minFee);
+ * // → 2947 stroops ≈ 0.000 294 7 XLM
+ * ```
+ *
+ * > **Note on `cpuInstructions`:** The SDK v13 simulation response does not
+ * > expose `cost.cpuInsns` through the typed interface.  The field is set to
+ * > `"0"` as a safe sentinel until the underlying SDK types are updated.
+ * > CPU instruction counts can still be obtained directly from the raw
+ * > `SimulateTransactionSuccessResponse` via the `cost` field if needed.
+ *
+ * ### `ProfileReport` Summary Fields
+ *
+ * When using {@link GasProfiler.batchProfile}, the returned
+ * {@link ProfileReport.summary} aggregates across successful profiles:
+ *
+ * | Field | Description |
+ * |---|---|
+ * | `totalMinFee` | Sum of `minFee` (resource fees) across all operations (stroops) |
+ * | `averageMinFee` | `totalMinFee / successCount` (stroops) |
+ * | `totalLedgerReads` | Sum of `readOnly + readWrite` keys accessed |
+ * | `totalLedgerWrites` | Sum of `readWrite` keys mutated |
+ * | `totalCpuInstructions` | Sum of `cpuInstructions`; currently always `0n` (see note above) |
+ *
+ * ### Cross-reference
+ *
+ * The fee breakdown reported here is consistent with the `fee_stats` endpoint
+ * of the Soroban RPC and the [Stellar developer documentation on fees and
+ * metering](https://developers.stellar.org/docs/learn/fundamentals/fees-resource-limits-metering).
+ */
+
 import {
   Contract,
   TransactionBuilder,
@@ -7,6 +115,7 @@ import {
   xdr,
 } from '@stellar/stellar-sdk';
 import type { Network } from './types.js';
+import { parseStreamId } from './utils.js';
 
 const NETWORK_PASSPHRASES: Record<Network, string> = {
   mainnet: 'Public Global Stellar Network ; September 2015',
@@ -19,6 +128,13 @@ const RPC_URLS: Record<Network, string> = {
   testnet: 'https://soroban-testnet.stellar.org',
   futurenet: 'https://rpc-futurenet.stellar.org',
 };
+
+/**
+ * Default base fee multiplier applied when the active network does not
+ * report one (or the lookup fails).  A multiplier of `1` leaves the
+ * simulated `minResourceFee` unchanged.
+ */
+const DEFAULT_BASE_FEE_MULTIPLIER = 1;
 
 export interface SimulationProfile {
   operationType: string;
@@ -55,14 +171,65 @@ export interface ProfilerConfig {
 export class GasProfiler {
   private readonly server: rpc.Server;
   private readonly contract: Contract;
+  private readonly network: Network;
   private readonly networkPassphrase: string;
   private readonly publicKey: string;
 
   constructor(config: ProfilerConfig) {
     this.server = new rpc.Server(config.rpcUrl ?? RPC_URLS[config.network], { allowHttp: false });
     this.contract = new Contract(config.contractId);
+    this.network = config.network;
     this.networkPassphrase = NETWORK_PASSPHRASES[config.network];
     this.publicKey = config.publicKey;
+  }
+
+  /**
+   * Resolve the active network's current base fee multiplier.
+   *
+   * The multiplier reflects network congestion: a value of `1` means the
+   * default fee applies, while values `> 1` indicate elevated fees.  When the
+   * network does not expose a multiplier (or the lookup fails) we fall back to
+   * {@link DEFAULT_BASE_FEE_MULTIPLIER} so estimates remain unchanged.
+   */
+  private async getBaseFeeMultiplier(): Promise<number> {
+    try {
+      // `getFeeStats` is not part of the typed interface in SDK v13;
+      // access it defensively via `any` for backwards compatibility.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const server = this.server as any;
+      if (typeof server.getFeeStats !== 'function') {
+        return DEFAULT_BASE_FEE_MULTIPLIER;
+      }
+      const stats = await server.getFeeStats();
+      const multiplier = stats?.baseFeeMultiplier ?? stats?.base_fee_multiplier;
+      const parsed = Number(multiplier);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        return DEFAULT_BASE_FEE_MULTIPLIER;
+      }
+      return parsed;
+    } catch {
+      return DEFAULT_BASE_FEE_MULTIPLIER;
+    }
+  }
+
+  /**
+   * Apply the network's base fee multiplier to a resource fee expressed in
+   * stroops, returning the adjusted fee as a string of stroops.
+   */
+  private applyBaseFeeMultiplier(minFee: string, multiplier: number): string {
+    if (multiplier === DEFAULT_BASE_FEE_MULTIPLIER) {
+      return minFee;
+    }
+    const base = BigInt(minFee);
+    if (base === 0n) {
+      return minFee;
+    }
+    // Scale by the multiplier using integer arithmetic where possible to
+    // avoid floating-point drift for whole-number multipliers.
+    if (Number.isInteger(multiplier)) {
+      return (base * BigInt(multiplier)).toString();
+    }
+    return BigInt(Math.ceil(Number(base) * multiplier)).toString();
   }
 
   async profileCreateStream(params: {
@@ -110,7 +277,7 @@ export class GasProfiler {
       () => {
         return this.contract.call(
           'withdraw',
-          nativeToScVal(BigInt(params.streamId), { type: 'u64' }),
+          nativeToScVal(parseStreamId(params.streamId), { type: 'u64' }),
           nativeToScVal(params.recipient, { type: 'address' }),
         );
       },
@@ -130,7 +297,7 @@ export class GasProfiler {
       () => {
         return this.contract.call(
           'cancel_stream',
-          nativeToScVal(BigInt(params.streamId), { type: 'u64' }),
+          nativeToScVal(parseStreamId(params.streamId), { type: 'u64' }),
           nativeToScVal(params.sender, { type: 'address' }),
         );
       },
@@ -152,7 +319,7 @@ export class GasProfiler {
       () => {
         return this.contract.call(
           'top_up',
-          nativeToScVal(BigInt(params.streamId), { type: 'u64' }),
+          nativeToScVal(parseStreamId(params.streamId), { type: 'u64' }),
           nativeToScVal(params.sender, { type: 'address' }),
           nativeToScVal(params.amount, { type: 'i128' }),
         );
@@ -162,13 +329,19 @@ export class GasProfiler {
 
   async profileGetStream(streamId: string): Promise<SimulationProfile> {
     return this.simulateAndProfile('get_stream', { streamId }, () => {
-      return this.contract.call('get_stream', nativeToScVal(BigInt(streamId), { type: 'u64' }));
+      return this.contract.call(
+        'get_stream',
+        nativeToScVal(parseStreamId(streamId), { type: 'u64' }),
+      );
     });
   }
 
   async profileGetClaimable(streamId: string): Promise<SimulationProfile> {
     return this.simulateAndProfile('get_claimable', { streamId }, () => {
-      return this.contract.call('get_claimable', nativeToScVal(BigInt(streamId), { type: 'u64' }));
+      return this.contract.call(
+        'get_claimable',
+        nativeToScVal(parseStreamId(streamId), { type: 'u64' }),
+      );
     });
   }
 
@@ -273,12 +446,15 @@ export class GasProfiler {
 
       const ledgerReads = readOnlyKeys.length + readWriteKeys.length;
       const ledgerWrites = readWriteKeys.length;
-      const minFee = cost.minFee ?? success.minResourceFee ?? '0';
+      const rawMinFee: string = cost.minFee ?? success.minResourceFee ?? '0';
+      const baseFeeMultiplier = await this.getBaseFeeMultiplier();
+      const minFee = this.applyBaseFeeMultiplier(rawMinFee, baseFeeMultiplier);
+      const cpuInstructions = cost.cpuInsns ?? '0';
 
       return {
         operationType,
         params,
-        cpuInstructions: '0',
+        cpuInstructions,
         minFee,
         ledgerReads,
         ledgerWrites,

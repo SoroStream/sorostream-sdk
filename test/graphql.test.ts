@@ -4,7 +4,12 @@
  */
 import { describe, it, expect } from 'vitest';
 import { buildSchema, graphql, GraphQLScalarType } from 'graphql';
-import { StreamTypeDefs, bigIntScalarConfig, toStreamResolverResult } from '../src/graphql.js';
+import {
+  StreamTypeDefs,
+  bigIntScalarConfig,
+  toStreamDelegationResolverResult,
+  toStreamResolverResult,
+} from '../src/graphql.js';
 import type { Stream } from '../src/types.js';
 
 const sampleStream: Stream = {
@@ -54,6 +59,20 @@ describe('bigIntScalarConfig', () => {
     expect(bigIntScalarConfig.parseValue(42)).toBe(42n);
   });
 
+  it('round-trips amounts near Number.MAX_SAFE_INTEGER without precision loss', () => {
+    const justAboveSafe = BigInt(Number.MAX_SAFE_INTEGER) + 1n;
+    const serialized = bigIntScalarConfig.serialize(justAboveSafe);
+    const parsed = bigIntScalarConfig.parseValue(serialized);
+    expect(typeof parsed).toBe('bigint');
+    expect(parsed).toBe(justAboveSafe);
+
+    const huge = 123_456_789_012_345_678_901_234_567_890n;
+    const serializedHuge = bigIntScalarConfig.serialize(huge);
+    const parsedHuge = bigIntScalarConfig.parseValue(serializedHuge);
+    expect(typeof parsedHuge).toBe('bigint');
+    expect(parsedHuge).toBe(huge);
+  });
+
   it('parses string and int literals', () => {
     expect(bigIntScalarConfig.parseLiteral({ kind: 'StringValue', value: '500' })).toBe(500n);
     expect(bigIntScalarConfig.parseLiteral({ kind: 'IntValue', value: '500' })).toBe(500n);
@@ -72,6 +91,52 @@ describe('toStreamResolverResult', () => {
     expect(result.id).toBe('1');
     expect(result.deposit).toBe(1_000_000_000n);
     expect((result as Partial<Stream>).toJSON).toBeUndefined();
+  });
+});
+
+describe('toStreamDelegationResolverResult', () => {
+  it('returns the active delegate and ordered delegation history', () => {
+    expect(toStreamDelegationResolverResult('GDELEGATE', ['GDELEGATE_OLD', 'GDELEGATE'])).toEqual({
+      currentDelegate: 'GDELEGATE',
+      delegationHistory: ['GDELEGATE_OLD', 'GDELEGATE'],
+    });
+  });
+
+  it('represents a stream without an active delegate', () => {
+    expect(toStreamDelegationResolverResult(undefined)).toEqual({
+      currentDelegate: null,
+      delegationHistory: [],
+    });
+  });
+
+  it('returns explicit null/empty delegation fields for a stream that was never delegated', () => {
+    const result = toStreamDelegationResolverResult(undefined, []);
+
+    expect(result).toEqual({
+      currentDelegate: null,
+      delegationHistory: [],
+    });
+    // Delegation-specific fields must be explicitly null/empty, never undefined.
+    expect(result.currentDelegate).toBeNull();
+    expect(result.currentDelegate).not.toBeUndefined();
+    expect(Array.isArray(result.delegationHistory)).toBe(true);
+    expect(result.delegationHistory).toEqual([]);
+    expect(result.delegationHistory).not.toBeUndefined();
+  });
+
+  it('stays consistent with toStreamResolverResult for non-delegated fields', () => {
+    const streamResult = toStreamResolverResult(sampleStream);
+    const delegationResult = toStreamDelegationResolverResult(undefined, []);
+
+    // The base resolver result carries no delegation-specific fields at all.
+    expect('currentDelegate' in streamResult).toBe(false);
+    expect('delegationHistory' in streamResult).toBe(false);
+    expect(Object.values(streamResult)).not.toContain(undefined);
+
+    // The delegation result's fields are always defined (null or array).
+    expect(delegationResult.currentDelegate).toBeNull();
+    expect(delegationResult.delegationHistory).toEqual([]);
+    expect(Object.values(delegationResult)).not.toContain(undefined);
   });
 });
 

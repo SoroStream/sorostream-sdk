@@ -32,7 +32,7 @@ import { isFederationAddress, resolveFederationAddress } from './utils.js';
 import { FederationResolutionError } from './errors.js';
 import type { FetchAdapter } from './adapters.js';
 
-// ── Types ────────────────────────────────────────────────────────────────────
+// ── Types ────────────────────────────────────────────────────────────────
 
 /** Options for {@link createFederationPlugin}. */
 export interface FederationPluginOptions {
@@ -44,6 +44,13 @@ export interface FederationPluginOptions {
    * Default: 300 000 ms (5 minutes).
    */
   cacheTtlMs?: number;
+
+  /**
+   * TTL in milliseconds for caching failed (negative) federation lookups.
+   * After this duration, a failed lookup will be retried.
+   * Default: 60 000 ms (60 seconds).
+   */
+  negativeCacheTtlMs?: number;
 
   /**
    * Custom `fetch` implementation. Useful for server-side environments or
@@ -67,16 +74,32 @@ export interface FederationPluginOptions {
    * @param fromCache - Whether the result was served from the in-memory cache.
    */
   onResolved?: (federationAddress: string, stellarAddress: string, fromCache: boolean) => void;
+
+  /**
+   * Cache store to use instead of a private per-plugin map. Pass the same
+   * `Map` to several plugin instances (or clients) so they share lookups.
+   * Issue #629.
+   */
+  cache?: Map<string, FederationCacheEntry>;
 }
 
-// ── Cache entry ───────────────────────────────────────────────────────────────
+// ── Cache entry ────────────────────────────────────────────────────────
 
-interface CacheEntry {
-  stellarAddress: string;
+/** A cached federation lookup result (`null` = cached failure). */
+export interface FederationCacheEntry {
+  stellarAddress: string | null;
   expiresAt: number;
 }
 
-// ── Factory ──────────────────────────────────────────────────────────────────
+/** A federation plugin with helpers to inspect and reset its cache. */
+export interface FederationPlugin extends SoroStreamPlugin {
+  /** Clears all cached lookups (positive and negative). */
+  clearCache(): void;
+  /** Resolves an address against the federation server, bypassing and updating the cache. */
+  resolveFresh(federationAddress: string): Promise<string | null>;
+}
+
+// ── Factory ────────────────────────────────────────────────────────────
 
 /**
  * Creates a {@link SoroStreamPlugin} that intercepts `createStream` calls and
@@ -107,20 +130,33 @@ interface CacheEntry {
  * });
  * ```
  */
-export function createFederationPlugin(options: FederationPluginOptions = {}): SoroStreamPlugin {
+export function createFederationPlugin(options: FederationPluginOptions = {}): FederationPlugin {
   const cacheTtlMs = options.cacheTtlMs ?? 300_000; // 5 minutes
+  const negativeCacheTtlMs = options.negativeCacheTtlMs ?? 60_000; // 60 seconds
   const fetchImpl: FetchAdapter = options.fetch ?? (globalThis.fetch as FetchAdapter);
   const throwOnFailure = options.throwOnResolutionFailure ?? false;
   const onResolved = options.onResolved;
 
   /** In-memory resolution cache: federation address → CacheEntry */
-  const cache = new Map<string, CacheEntry>();
+  const cache = options.cache ?? new Map<string, FederationCacheEntry>();
+
+  /**
+   * In-flight lookups, so concurrent calls for the same address share a
+   * single network round-trip instead of each hitting the network (#629).
+   */
+  const inflight = new Map<string, Promise<string | null>>();
+
+  /**
+   * In-flight cache-bypassing lookups started by `resolveFresh`. Kept apart from
+   * `inflight` so a fresh request never joins a cache-respecting one (issue #956).
+   */
+  const inflightFresh = new Map<string, Promise<string | null>>();
 
   /**
    * Returns the cached stellar address for `federationAddress` if the entry
    * is still within TTL, otherwise `undefined`.
    */
-  function getCached(federationAddress: string): string | undefined {
+  function getCached(federationAddress: string): string | null | undefined {
     const entry = cache.get(federationAddress);
     if (!entry) return undefined;
     if (Date.now() > entry.expiresAt) {
@@ -131,12 +167,13 @@ export function createFederationPlugin(options: FederationPluginOptions = {}): S
   }
 
   /**
-   * Stores a resolved stellar address in the cache.
+   * Stores a resolved stellar address (or null for negative) in the cache.
    */
-  function setCached(federationAddress: string, stellarAddress: string): void {
+  function setCached(federationAddress: string, stellarAddress: string | null): void {
+    const ttlMs = stellarAddress === null ? negativeCacheTtlMs : cacheTtlMs;
     cache.set(federationAddress, {
       stellarAddress,
-      expiresAt: Date.now() + cacheTtlMs,
+      expiresAt: Date.now() + ttlMs,
     });
   }
 
@@ -144,15 +181,34 @@ export function createFederationPlugin(options: FederationPluginOptions = {}): S
    * Resolves a single federation address, using the cache when available.
    * Returns `null` when resolution fails and `throwOnFailure` is `false`.
    */
-  async function resolve(federationAddress: string): Promise<string | null> {
-    const cached = getCached(federationAddress);
-    if (cached !== undefined) {
-      onResolved?.(federationAddress, cached, true);
+  function resolve(federationAddress: string): Promise<string | null> {
+    // A fresh lookup is at least as current as a cached one, so joining it is safe.
+    const pending = inflightFresh.get(federationAddress) ?? inflight.get(federationAddress);
+    if (pending) return pending;
+    const p = resolveUncached(federationAddress).finally(() => inflight.delete(federationAddress));
+    inflight.set(federationAddress, p);
+    return p;
+  }
+
+  async function resolveUncached(
+    federationAddress: string,
+    forceFresh = false,
+  ): Promise<string | null> {
+    const previousEntry = forceFresh ? cache.get(federationAddress) : undefined;
+    const cached = forceFresh ? undefined : getCached(federationAddress);
+    if (!forceFresh && cached !== undefined) {
+      // cached could be null (negative) or a string (positive)
+      if (cached !== null) {
+        onResolved?.(federationAddress, cached, true);
+      }
       return cached;
     }
 
     try {
       const stellarAddress = await resolveFederationAddress(federationAddress, fetchImpl);
+      if (previousEntry && previousEntry.stellarAddress !== stellarAddress) {
+        cache.delete(federationAddress);
+      }
       setCached(federationAddress, stellarAddress);
       onResolved?.(federationAddress, stellarAddress, false);
       return stellarAddress;
@@ -165,13 +221,31 @@ export function createFederationPlugin(options: FederationPluginOptions = {}): S
               err instanceof Error ? err.message : String(err),
             );
       }
+      // Cache the negative result
+      setCached(federationAddress, null);
       // Silent failure — let the address through unchanged; downstream
       // validation (InvalidAddressError) will catch the bad format.
       return null;
     }
   }
 
-  const plugin: SoroStreamPlugin = {
+  const plugin: FederationPlugin = {
+    clearCache(): void {
+      cache.clear();
+    },
+
+    resolveFresh(federationAddress: string): Promise<string | null> {
+      // Only join another fresh lookup. Joining a plain resolve() that is already
+      // in flight would hand back a result that may have come from the cache.
+      const pending = inflightFresh.get(federationAddress);
+      if (pending) return pending;
+      const request = resolveUncached(federationAddress, true).finally(() =>
+        inflightFresh.delete(federationAddress),
+      );
+      inflightFresh.set(federationAddress, request);
+      return request;
+    },
+
     /**
      * Before `createStream`: resolve any federation address in `params.recipient`.
      * The params object is mutated in-place so the SDK sees the resolved address.

@@ -4,13 +4,17 @@
  * matching RN's actual JS runtime) to confirm the SDK does not crash and the
  * audit log round-trips through the AsyncStorage-backed adapter.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // Imported from the SDK's source (rather than the `@sorostream/sdk` package
 // name) because npm workspaces does not self-link the monorepo root to
 // satisfy sibling packages' dependency on their own root package name.
 import { SoroStreamClient } from '../../../src/SoroStreamClient.js';
 import type { WalletAdapter } from '../../../src/types.js';
-import { createAsyncStorageAdapter, createReactNativeAdapters } from '../src/index.js';
+import {
+  createAsyncStorageAdapter,
+  createReactNativeAdapters,
+  createFreighterMobileAdapter,
+} from '../src/index.js';
 import type { AsyncStorageLike } from '../src/index.js';
 
 const VALID_CONTRACT = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
@@ -34,6 +38,11 @@ function makeFakeAsyncStorage(): AsyncStorageLike {
   };
 }
 
+// Mock Linking
+const mockLinking = {
+  openURL: vi.fn(),
+};
+
 describe('createAsyncStorageAdapter', () => {
   it('writes are readable immediately (in-memory cache)', () => {
     const adapter = createAsyncStorageAdapter(makeFakeAsyncStorage());
@@ -54,6 +63,193 @@ describe('createAsyncStorageAdapter', () => {
     // Allow the background hydration microtask to resolve.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(adapter.getItem('preexisting')).toBe('hello');
+  });
+
+  it('getItem returns the newly written value while a concurrent setItem is still in flight (#1061)', async () => {
+    const backing = makeFakeAsyncStorage();
+    await backing.setItem('k', 'stale');
+
+    let resolveSet!: () => void;
+    const setDeferred = new Promise<void>((resolve) => {
+      resolveSet = resolve;
+    });
+    const setItemSpy = vi.fn((key: string, value: string) => {
+      return setDeferred.then(() => backing.setItem(key, value));
+    });
+
+    const adapter = createAsyncStorageAdapter({
+      getItem: backing.getItem,
+      setItem: setItemSpy,
+      removeItem: backing.removeItem,
+    });
+
+    // Hydrate the stale value from the backing store first.
+    adapter.getItem('k');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(adapter.getItem('k')).toBe('stale');
+
+    // Start a write whose background persistence has not resolved yet.
+    adapter.setItem('k', 'new');
+    expect(setItemSpy).toHaveBeenCalledWith('k', 'new');
+
+    // The in-memory cache is updated synchronously, so the read must not be stale.
+    expect(adapter.getItem('k')).toBe('new');
+
+    // Once the background write resolves, the backing store is updated too.
+    resolveSet();
+    await setDeferred;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await backing.getItem('k')).toBe('new');
+  });
+
+  it('back-to-back getItem calls for the same uncached key only hydrate once (#1062)', async () => {
+    const backing = makeFakeAsyncStorage();
+    await backing.setItem('k', 'hydrated');
+
+    let resolveGet!: (value: string | null) => void;
+    const getDeferred = new Promise<string | null>((resolve) => {
+      resolveGet = resolve;
+    });
+    const getItemSpy = vi.fn(() => getDeferred);
+
+    const adapter = createAsyncStorageAdapter({
+      getItem: getItemSpy,
+      setItem: backing.setItem,
+      removeItem: backing.removeItem,
+    });
+
+    // Two reads in quick succession before the first hydration completes.
+    expect(adapter.getItem('k')).toBeNull();
+    expect(adapter.getItem('k')).toBeNull();
+
+    // The hydrating guard must prevent a second concurrent hydration.
+    expect(getItemSpy).toHaveBeenCalledTimes(1);
+    expect(getItemSpy).toHaveBeenCalledWith('k');
+
+    // Resolve the pending hydration and confirm the value is now cached.
+    resolveGet('hydrated');
+    await getDeferred;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(adapter.getItem('k')).toBe('hydrated');
+    expect(getItemSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('createFreighterMobileAdapter', () => {
+  const TEST_PUBLIC_KEY = 'GDDZFLD7ZQTSSDLWEMSD6UML2MTU4KKNCH765GZOVHAYKZNRJMWV4GMF';
+  const TEST_SIGNED_XDR = 'signed_xdr_from_bridge';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal('Linking', mockLinking);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('should return a valid WalletAdapter', async () => {
+    const adapter = await createFreighterMobileAdapter({
+      waitForBridgeResponse: async () => TEST_PUBLIC_KEY,
+    });
+    expect(typeof adapter.isConnected).toBe('function');
+    expect(typeof adapter.getPublicKey).toBe('function');
+    expect(typeof adapter.signTransaction).toBe('function');
+  });
+
+  describe('success path', () => {
+    it('getPublicKey opens the deep link and returns the bridge response', async () => {
+      const waitForBridgeResponse = vi.fn().mockResolvedValue(TEST_PUBLIC_KEY);
+      const adapter = await createFreighterMobileAdapter({ waitForBridgeResponse });
+
+      const publicKey = await adapter.getPublicKey();
+
+      expect(mockLinking.openURL).toHaveBeenCalledWith(
+        'freighter://sign/public-key?network=testnet',
+      );
+      expect(waitForBridgeResponse).toHaveBeenCalledTimes(1);
+      expect(publicKey).toBe(TEST_PUBLIC_KEY);
+    });
+
+    it('signTransaction opens the deep link and returns the signed XDR from the bridge response', async () => {
+      const waitForBridgeResponse = vi.fn().mockResolvedValue(TEST_SIGNED_XDR);
+      const adapter = await createFreighterMobileAdapter({ waitForBridgeResponse });
+
+      const signed = await adapter.signTransaction('test_xdr_string', 'testnet');
+
+      expect(mockLinking.openURL).toHaveBeenCalledWith(
+        'freighter://sign/sign-tx?network=testnet&xdr=test_xdr_string',
+      );
+      expect(waitForBridgeResponse).toHaveBeenCalledTimes(1);
+      expect(signed).toBe(TEST_SIGNED_XDR);
+    });
+
+    it('encodes the XDR in the URL', async () => {
+      const waitForBridgeResponse = vi.fn().mockResolvedValue(TEST_SIGNED_XDR);
+      const adapter = await createFreighterMobileAdapter({ waitForBridgeResponse });
+
+      await adapter.signTransaction('special chars ?&=', 'testnet');
+
+      expect(mockLinking.openURL).toHaveBeenCalledWith(
+        'freighter://sign/sign-tx?network=testnet&xdr=special%20chars%20%3F%26%3D',
+      );
+    });
+  });
+
+  describe('clear-failure path', () => {
+    it('getPublicKey rejects with a clear error when no bridge-response mechanism is provided', async () => {
+      const adapter = await createFreighterMobileAdapter();
+
+      await expect(adapter.getPublicKey()).rejects.toThrow(/bridge/i);
+    });
+
+    it('signTransaction rejects with a clear error when no bridge-response mechanism is provided', async () => {
+      const adapter = await createFreighterMobileAdapter();
+
+      await expect(adapter.signTransaction('test_xdr_string', 'testnet')).rejects.toThrow(
+        /bridge/i,
+      );
+    });
+
+    it('never returns placeholder strings', async () => {
+      const adapter = await createFreighterMobileAdapter();
+
+      await expect(adapter.getPublicKey()).rejects.not.toBe(
+        'PLACEHOLDER_PUBLIC_KEY_FROM_FREIGHTER_MOBILE',
+      );
+      await expect(adapter.signTransaction('test_xdr_string', 'testnet')).rejects.not.toBe(
+        'PLACEHOLDER_SIGNED_XDR_FROM_FREIGHTER_MOBILE',
+      );
+    });
+  });
+
+  describe('timeout path', () => {
+    it('getPublicKey rejects with a timeout error when the bridge never responds', async () => {
+      const waitForBridgeResponse = vi.fn(
+        () => new Promise<string>(() => {}),
+      );
+      const adapter = await createFreighterMobileAdapter({
+        waitForBridgeResponse,
+        timeoutMs: 10,
+      });
+
+      await expect(adapter.getPublicKey()).rejects.toThrow(/timed out/i);
+    });
+
+    it('signTransaction rejects with a timeout error when the bridge never responds', async () => {
+      const waitForBridgeResponse = vi.fn(
+        () => new Promise<string>(() => {}),
+      );
+      const adapter = await createFreighterMobileAdapter({
+        waitForBridgeResponse,
+        timeoutMs: 10,
+      });
+
+      await expect(adapter.signTransaction('test_xdr_string', 'testnet')).rejects.toThrow(
+        /timed out/i,
+      );
+    });
   });
 });
 

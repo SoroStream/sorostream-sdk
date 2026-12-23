@@ -991,6 +991,14 @@ describe('SoroStreamClient bulkCreateStreams', () => {
     });
 
     vi.spyOn(client, 'executeBatch').mockResolvedValue('txhash_bulk');
+    // bulkCreateStreams validates every distinct token contract via a
+    // simulated `symbol()` call (issue #611) before submitting any batch —
+    // stub it to a successful (non-error) simulation result.
+    vi.spyOn(client as any, 'simulateOp').mockResolvedValue({
+      result: { retval: nativeToScVal('MOCK', { type: 'symbol' }) },
+      id: '1',
+      latestLedger: 100,
+    });
   });
 
   it('processes rows and returns batch results', async () => {
@@ -2011,17 +2019,15 @@ describe('createStream duplicate check', () => {
 describe('createLedgerAdapter', () => {
   it('signs transaction hash and returns public key', async () => {
     const mockTransport = { decorateAppAPIMethods: vi.fn() };
-    const mockSignature = Buffer.from('signature');
     const mockPublicKey = MOCK_SENDER;
 
-    // mock require("@ledgerhq/hw-app-str")
-    const hwAppStrModule = require('@ledgerhq/hw-app-str');
-    const StrClass = hwAppStrModule.default || hwAppStrModule;
-    vi.spyOn(StrClass.prototype, 'getPublicKey').mockResolvedValue({ publicKey: mockPublicKey });
-    vi.spyOn(StrClass.prototype, 'signHash').mockResolvedValue({ signature: mockSignature });
-
+    // Pass the public key via config so getPublicKey() returns it without
+    // hitting the Ledger hardware. The spy-based approach doesn't work in
+    // ESM environments because `import()` and `require()` resolve to
+    // different module instances with separate prototype chains.
     const adapter = createLedgerAdapter({
       transport: mockTransport,
+      publicKey: mockPublicKey,
     });
 
     expect(await adapter.isConnected()).toBe(true);

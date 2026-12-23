@@ -1,4 +1,4 @@
-import { redactSecretKey } from './utils.js';
+import { redactSecretKey } from './internal.js';
 
 // See ERRORS.md for cause, typical trigger, and recovery guidance for each
 // error class below, and which SoroStreamClient methods throw them.
@@ -12,7 +12,10 @@ export class SoroStreamError extends Error {
 
 export class ConnectionPoolExhaustedError extends SoroStreamError {
   constructor(message?: string) {
-    super(message ?? 'Connection pool exhausted: maximum subscription limit reached across all connections');
+    super(
+      message ??
+        'Connection pool exhausted: maximum subscription limit reached across all connections',
+    );
     this.name = 'ConnectionPoolExhaustedError';
   }
 }
@@ -38,6 +41,23 @@ export class StreamNotActiveError extends SoroStreamError {
   }
 }
 
+export class StreamAlreadyLockedError extends SoroStreamError {
+  readonly streamId: string;
+  readonly currentLockUntil: number;
+  readonly requestedLockUntil: number;
+
+  constructor(streamId: string, currentLockUntil: number, requestedLockUntil: number) {
+    super(
+      `Stream ${streamId} is already locked until ${currentLockUntil}. ` +
+        `Cannot set lock to ${requestedLockUntil}.`,
+    );
+    this.name = 'StreamAlreadyLockedError';
+    this.streamId = streamId;
+    this.currentLockUntil = currentLockUntil;
+    this.requestedLockUntil = requestedLockUntil;
+  }
+}
+
 export class TransactionFailedError extends SoroStreamError {
   constructor(details: string) {
     super(`Transaction failed: ${details}`);
@@ -45,10 +65,41 @@ export class TransactionFailedError extends SoroStreamError {
   }
 }
 
+export class RateLimitExceededError extends SoroStreamError {
+  readonly queueDepth: number;
+  readonly queueLimit: number;
+  /**
+   * Minimum number of milliseconds the caller should wait before retrying,
+   * derived from the write-rate limiter's configured interval. Provided as a
+   * hint for backoff/retry UX; not a guarantee of success on retry.
+   */
+  readonly suggestedRetryAfterMs: number;
+
+  constructor(queueDepth: number, queueLimit: number, suggestedRetryAfterMs: number) {
+    super(`Rate limit exceeded: ${queueDepth}/${queueLimit}`);
+    this.name = 'RateLimitExceededError';
+    this.queueDepth = queueDepth;
+    this.queueLimit = queueLimit;
+    this.suggestedRetryAfterMs = suggestedRetryAfterMs;
+  }
+}
+
 export class InvalidAddressError extends SoroStreamError {
   constructor(address: string) {
     super(`Invalid Stellar address: ${address}`);
     this.name = 'InvalidAddressError';
+  }
+}
+
+/**
+ * Thrown by `encodeI128` when a value falls outside the signed 128-bit range.
+ * Typed (rather than a bare `RangeError`) so callers can `instanceof`-check
+ * it the same way as {@link InvalidAddressError}. (Issue #977)
+ */
+export class InvalidI128Error extends SoroStreamError {
+  constructor(value: bigint) {
+    super(`Value ${value} is outside the i128 range`);
+    this.name = 'InvalidI128Error';
   }
 }
 
@@ -147,7 +198,7 @@ export class SoroStreamMemoError extends SoroStreamError {
  * an auth failure, …) before letting it propagate out of an adapter method.
  * Not required — an adapter may throw any `Error` — but using it gives
  * `withRetry`'s failure logs and `SoroStreamRetryExhaustedError.originalError`
- * a consistent shape. See CUSTOM_TRANSPORT.md.
+ * a consistent shape. See docs/CUSTOM_TRANSPORT.md.
  */
 export class SoroStreamTransportError extends SoroStreamError {
   /** The lower-level error that caused this transport failure, if any. */
@@ -361,6 +412,67 @@ export class InsecureRpcUrlError extends SoroStreamError {
   }
 }
 
+/**
+ * Thrown when `FeeBumpOptions.maxFee` exceeds the contract's accepted ceiling
+ * of 10,000 stroops. Values above this limit are rejected by the contract,
+ * so the SDK rejects them client-side with a clear message instead of
+ * letting the transaction fail on-chain.
+ */
+export class FeeTooHighError extends SoroStreamError {
+  /** The fee value that was rejected (in stroops). */
+  readonly fee: number;
+  /** The maximum allowed fee in stroops. */
+  readonly maxAllowed: number;
+
+  constructor(fee: number, maxAllowed: number) {
+    super(
+      `Fee value ${fee} stroops exceeds the maximum allowed by the contract (${maxAllowed} stroops). ` +
+        `Pass a maxFee <= ${maxAllowed} or omit it to use the default.`,
+    );
+    this.name = 'FeeTooHighError';
+    this.fee = fee;
+    this.maxAllowed = maxAllowed;
+  }
+}
+
+/**
+ * Thrown when a wallet adapter's `signTransaction` returns a value that is
+ * not a valid base64-encoded XDR string. This prevents a raw parse exception
+ * from crashing the application and surfaces a clear, actionable error instead.
+ */
+export class MalformedWalletResponseError extends SoroStreamError {
+  constructor(message?: string) {
+    super(
+      message ??
+        'Wallet adapter returned a malformed or empty response from signTransaction. ' +
+          'Expected a non-empty base64-encoded XDR string.',
+    );
+    this.name = 'MalformedWalletResponseError';
+  }
+}
+
+/**
+ * Thrown when the `namespace`/metadata field exceeds 256 bytes (UTF-8 encoded).
+ * The contract silently truncates values above this limit; the SDK rejects them
+ * client-side to prevent data loss.
+ */
+export class MetadataTooLargeError extends SoroStreamError {
+  /** The actual UTF-8 byte length of the metadata string. */
+  readonly actualBytes: number;
+  /** The maximum allowed byte length. */
+  readonly maxBytes: number;
+
+  constructor(actualBytes: number, maxBytes: number) {
+    super(
+      `Stream metadata/namespace is ${actualBytes} bytes (UTF-8), which exceeds the ` +
+        `contract limit of ${maxBytes} bytes. Shorten the namespace before submitting.`,
+    );
+    this.name = 'MetadataTooLargeError';
+    this.actualBytes = actualBytes;
+    this.maxBytes = maxBytes;
+  }
+}
+
 export class InvalidStreamIdError extends SoroStreamError {
   readonly streamId: string;
   constructor(streamId: string) {
@@ -374,6 +486,48 @@ export class TransactionMutatedError extends SoroStreamError {
   constructor(message?: string) {
     super(message || 'Transaction envelope was mutated unexpectedly');
     this.name = 'TransactionMutatedError';
+  }
+}
+
+/** Structured machine-readable codes for {@link XdrValidationError}. */
+export type XdrValidationErrorCode =
+  /** Malformed / undecodable XDR string. */
+  | 'INVALID_XDR'
+  /** The decoded envelope decodes but does not match the submitted transaction. */
+  | 'ENVELOPE_MUTATED'
+  /** The submitted transaction was an unexpected type (e.g. fee-bump). */
+  | 'UNEXPECTED_TRANSACTION_TYPE';
+
+/**
+ * Thrown by XDR envelope validation (`assertEnvelopeUnmutated`, issue #546)
+ * when the signed XDR returned by a wallet adapter cannot be decoded or no
+ * longer describes the transaction that was submitted for signing.
+ *
+ * Extends the SDK's error hierarchy so callers can `instanceof`-check, and
+ * carries a structured {@link XdrValidationErrorCode} field for machine-driven
+ * error handling.
+ */
+export class XdrValidationError extends SoroStreamError {
+  /** Structured machine-readable error code. */
+  readonly code: XdrValidationErrorCode;
+  /** Name of the field that failed validation, when known (issue #628). */
+  readonly field?: string;
+  /** Expected value of {@link field}, when applicable. */
+  readonly expected?: unknown;
+  /** Actual value of {@link field}, when applicable. */
+  readonly actual?: unknown;
+
+  constructor(
+    code: XdrValidationErrorCode,
+    message: string,
+    details?: { field?: string; expected?: unknown; actual?: unknown },
+  ) {
+    super(details?.field ? `[${details.field}] ${message}` : message);
+    this.name = 'XdrValidationError';
+    this.code = code;
+    this.field = details?.field;
+    this.expected = details?.expected;
+    this.actual = details?.actual;
   }
 }
 
@@ -403,5 +557,101 @@ export class SdkNetworkError extends SoroStreamError {
     this.name = 'SdkNetworkError';
     this.rawBody = rawBody;
     this.statusCode = statusCode;
+  }
+}
+
+/**
+ * Thrown when a connected wallet reports a network that does not match the
+ * client's configured network (issue #559).
+ *
+ * For example, the client is configured for `mainnet` but the connected
+ * wallet (e.g. Freighter) is set to `testnet`. The error message names both
+ * networks so callers can surface a clear mismatch to the user.
+ *
+ * Handlers that prefer to react instead of throw can subscribe to the
+ * `wallet:network-mismatch` event bus event via
+ * `client.on('wallet:network-mismatch', handler)`.
+ */
+export class NetworkMismatchError extends SoroStreamError {
+  /** The network the client is configured to use. */
+  readonly expected: string;
+  /** The network the connected wallet is actually on. */
+  readonly actual: string;
+
+  constructor(expected: string, actual: string) {
+    super(
+      `Wallet network mismatch: client is configured for "${expected}" but the ` +
+        `connected wallet reports "${actual}". Pass the matching network to the ` +
+        `client constructor, or switch the wallet's network.`,
+    );
+    this.name = 'NetworkMismatchError';
+    this.expected = expected;
+    this.actual = actual;
+  }
+}
+
+/**
+ * The address passed as a token does not implement the SAC token interface
+ * (issue #611). The contract at the given address failed to respond to a
+ * `symbol()` simulation, which every compliant Stellar Asset Contract must
+ * support.
+ */
+export class InvalidTokenContractError extends SoroStreamError {
+  /** The address that was tested. */
+  readonly token: string;
+
+  constructor(token: string) {
+    super(
+      `Address ${token} does not implement the SAC token interface ` +
+        `(symbol() simulation failed). Provide a valid token contract address.`,
+    );
+    this.name = 'InvalidTokenContractError';
+    this.token = token;
+  }
+}
+
+/**
+ * Thrown when `BatchBuilder.submit()` is called with more queued operations
+ * than the Soroban per-transaction operation limit (issue #700). Thrown ahead
+ * of submission so oversized batches fail locally instead of with an opaque
+ * network error.
+ */
+export class BatchOperationLimitExceededError extends SoroStreamError {
+  /** Number of operations that were queued in the batch. */
+  readonly operationCount: number;
+  /** The maximum operations allowed in a single transaction. */
+  readonly maxOperations: number;
+
+  constructor(operationCount: number, maxOperations: number) {
+    super(
+      `Batch contains ${operationCount} operations, exceeding the Soroban ` +
+        `per-transaction limit of ${maxOperations}. Split the batch and ` +
+        `submit the remaining operations separately (issue #700).`,
+    );
+    this.name = 'BatchOperationLimitExceededError';
+    this.operationCount = operationCount;
+    this.maxOperations = maxOperations;
+  }
+}
+
+/**
+ * Thrown when a transaction is wrapped for fee bumping but the inner
+ * transaction's time bounds have already lapsed (issue #705). A bump of an
+ * expired transaction is always rejected by the network, so the wrapper
+ * surfaces this clear error instead of letting the submission fail opaquely.
+ * Renew bounds via `renewTimeBounds()` and re-sign before wrapping.
+ */
+export class FeeBumpExpiredError extends SoroStreamError {
+  /** The inner transaction's `maxTime` (unix seconds) that has passed. */
+  readonly expiredAt: number;
+
+  constructor(expiredAt: number) {
+    super(
+      `Inner transaction expired at ${new Date(expiredAt * 1000).toISOString()} ` +
+        `(time bounds maxTime=${expiredAt}); it can no longer be fee-bumped. ` +
+        `Rebuild and re-sign it with renewed bounds (renewTimeBounds) before wrapping (issue #705).`,
+    );
+    this.name = 'FeeBumpExpiredError';
+    this.expiredAt = expiredAt;
   }
 }

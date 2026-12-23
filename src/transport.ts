@@ -40,7 +40,7 @@ export interface RpcTransportGetEventsRequest {
  * it. Custom transports only need to implement the methods below; there is no
  * base class to extend.
  *
- * See CUSTOM_TRANSPORT.md for the full guide, lifecycle, and error handling
+ * See docs/CUSTOM_TRANSPORT.md for the full guide, lifecycle, and error handling
  * contract.
  */
 export interface RpcTransportAdapter {
@@ -79,6 +79,17 @@ export interface RpcTransportAdapter {
 
   /** Fetch contract events matching the given filters, used by `subscribeEvents`/`watchClaimable`. */
   getEvents(request: RpcTransportGetEventsRequest): Promise<rpc.Api.GetEventsResponse>;
+
+  /**
+   * Optional push-based event subscription (issue #331). When present, the
+   * event poller uses it instead of HTTP polling and falls back to polling
+   * once `onError` is called. Returns a function that closes the subscription.
+   */
+  subscribeEvents?(
+    request: Pick<RpcTransportGetEventsRequest, 'filters'>,
+    onEvent: (event: rpc.Api.EventResponse) => void,
+    onError: (error: unknown) => void,
+  ): () => void;
 
   /** The RPC endpoint URL, mirroring `rpc.Server.serverURL`. Optional for custom transports. */
   serverURL?: URL;
@@ -210,12 +221,20 @@ export function createPooledRpcTransport(
   rpcUrl: string,
   options?: PooledRpcTransportOptions & rpc.Server.Options,
 ): RpcTransportAdapter & {
-  getPoolStats(): { poolSize: number; activeRequests: number; totalRequests: number; reusedConnections: number };
+  getPoolStats(): {
+    poolSize: number;
+    activeRequests: number;
+    totalRequests: number;
+    reusedConnections: number;
+  };
 } {
   const poolSize = Math.max(1, options?.poolSize ?? 4);
   const serverOpts = { allowHttp: false, ...options };
   let currentUrl = rpcUrl;
-  let servers: rpc.Server[] = Array.from({ length: poolSize }, () => new rpc.Server(currentUrl, serverOpts));
+  let servers: rpc.Server[] = Array.from(
+    { length: poolSize },
+    () => new rpc.Server(currentUrl, serverOpts),
+  );
   let roundRobinIndex = 0;
   let activeRequests = 0;
   let totalRequests = 0;
@@ -256,6 +275,12 @@ export function createPooledRpcTransport(
       }
     },
     teardown() {
+      // teardown() is called once, from SoroStreamClient's explicit
+      // disconnect/destroy path — not per request — so it's safe to fully
+      // release the pool here. (Connection reuse across *individual calls*
+      // while the client is alive is handled by getServer()'s round-robin
+      // over the existing `servers` array, not by keeping it populated
+      // across a teardown.)
       servers = [];
       activeRequests = 0;
     },

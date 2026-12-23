@@ -1,6 +1,6 @@
 // ── Issue #338: Plugin registry with ordered execution ──────────────────────
 
-import type { SoroStreamPlugin, IPluginRegistry } from './types.js';
+import type { SoroStreamPlugin, IPluginRegistry, MiddlewareContext } from './types.js';
 
 /**
  * Plugin registry with topological ordering via before/after constraints.
@@ -46,8 +46,84 @@ export class PluginRegistry implements IPluginRegistry {
     return this.topologicalSort();
   }
 
-  unregister(plugin: SoroStreamPlugin): boolean {
-    return this.entries.delete(plugin);
+  /**
+   * Removes a plugin from the registry, either by reference or by its
+   * registered name. Subsequent `runBefore`/`runAfter` dispatches rebuild
+   * their plugin list from the registry, so the removed plugin is skipped
+   * immediately.
+   *
+   * When called with a name, this removes EVERY plugin currently registered
+   * under that name, not just one — names are not guaranteed unique at
+   * registration time, and `unregister` treats a name as a bulk filter
+   * rather than a single-entry key (issue #937).
+   *
+   * @param pluginOrName - The plugin instance or its registered name.
+   * @returns `true` if at least one plugin was removed, `false` otherwise.
+   */
+  unregister(pluginOrName: SoroStreamPlugin | string): boolean {
+    if (typeof pluginOrName !== 'string') {
+      return this.entries.delete(pluginOrName);
+    }
+
+    let removed = false;
+    for (const [plugin, entry] of this.entries) {
+      if (entry.name === pluginOrName) {
+        this.entries.delete(plugin);
+        removed = true;
+      }
+    }
+    return removed;
+  }
+
+  /**
+   * Runs the `before` hook on all registered plugins in topological order.
+   * If a plugin's hook throws, execution stops and the error propagates,
+   * preventing the downstream operation from running.
+   *
+   * This fail-fast behavior is intentionally asymmetric with {@link runAfter}
+   * (issue #936): a `before` hook is often doing validation or guarding that
+   * should be able to veto the call, so its errors are not swallowed.
+   *
+   * @param operation - Name of the SDK method being invoked (e.g. `"createStream"`).
+   * @param context   - {@link MiddlewareContext} passed to each hook.
+   */
+  async runBefore(operation: string, context: MiddlewareContext): Promise<void> {
+    const plugins = this.list();
+    for (const plugin of plugins) {
+      if (typeof plugin.before === 'function') {
+        await plugin.before({ ...context, method: operation });
+      }
+    }
+  }
+
+  /**
+   * Runs the `after` hook on all registered plugins in topological order.
+   * Errors thrown by individual hooks are caught and do not prevent subsequent
+   * hooks from running; they are surfaced as console warnings to avoid
+   * disrupting the caller's result.
+   *
+   * This is intentionally asymmetric with {@link runBefore} (issue #936):
+   * by the time `after` runs, the downstream operation has already
+   * succeeded, so an `after` hook is treated as observational/side-effecting
+   * — one plugin's failure should not corrupt the result the caller already
+   * has or block other plugins' `after` hooks from running.
+   *
+   * @param operation - Name of the SDK method that just completed.
+   * @param context   - {@link MiddlewareContext} passed to each hook.
+   * @param result    - Return value produced by the operation.
+   */
+  async runAfter(operation: string, context: MiddlewareContext, result: unknown): Promise<void> {
+    const plugins = this.list();
+    for (const plugin of plugins) {
+      if (typeof plugin.after === 'function') {
+        try {
+          await plugin.after({ ...context, method: operation }, result);
+        } catch (err) {
+          // After-hooks should not break the caller's result
+          console.warn('[SoroStream SDK] Plugin after-hook threw an error:', err);
+        }
+      }
+    }
   }
 
   /** Returns all registered plugins in topological order. */

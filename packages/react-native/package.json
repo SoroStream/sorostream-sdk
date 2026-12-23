@@ -1,7 +1,7 @@
 {
   "name": "@sorostream/sdk-react-native",
   "version": "0.1.0",
-  "description": "React Native adapters for the SoroStream SDK (issue #199)",
+  "description": "React Native and Expo adapters for the SoroStream SDK (issue #199, #654)",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
@@ -13,7 +13,7 @@
     }
   },
   "scripts": {
-    "build": "tsup src/index.ts --format cjs,esm --dts --clean",
+    "build": "tsup src/index.ts --format cjs,esm --dts --sourcemap --clean",
     "lint": "tsc --noEmit"
   },
   "keywords": [
@@ -21,15 +21,18 @@
     "soroban",
     "streaming",
     "payments",
-    "react-native"
+    "react-native",
+    "expo"
   ],
   "license": "MIT",
   "peerDependencies": {
-    "@sorostream/sdk": "^0.1.0"
+    "@sorostream/sdk": "^0.1.0",
+    "react-native": ">=0.60.0"
   },
   "devDependencies": {
     "tsup": "^8.0.0",
-    "typescript": "^5.0.0"
+    "typescript": "^5.0.0",
+    "@types/react-native": "^0.70.0"
   },
   "files": [
     "dist"

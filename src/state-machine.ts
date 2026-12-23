@@ -4,14 +4,7 @@ import type { Stream } from './types.js';
 export type StreamState = 'Active' | 'Cancelled' | 'Completed' | 'Paused';
 
 export type StreamAction =
-  | 'withdraw'
-  | 'cancel'
-  | 'topUp'
-  | 'updateFlowRate'
-  | 'pause'
-  | 'resume'
-  | 'transfer'
-  | 'split';
+  'withdraw' | 'cancel' | 'topUp' | 'updateFlowRate' | 'pause' | 'resume' | 'transfer' | 'split';
 
 /**
  * Thrown when an operation is requested on a stream in a state where that operation is invalid (issue #429).
@@ -70,6 +63,16 @@ export class StreamStateMachine {
 
   /**
    * Computes the next state resulting from an action.
+   *
+   * For the `'withdraw'` action, the optional `context` argument signals whether the
+   * withdrawal completes the stream:
+   * - If `context.isFullyWithdrawn` or `context.isExpired` is truthy, the next state is `'Completed'`.
+   * - Otherwise (including when `context` is omitted entirely, or when both flags are explicitly
+   *   `false`), the unchanged `currentState` is returned.
+   *
+   * Note: omitting `context` for `'withdraw'` is equivalent to passing
+   * `{ isFullyWithdrawn: false, isExpired: false }` and therefore yields a no-state-change
+   * result. Callers must pass `context` to signal completion; forgetting it will not throw.
    */
   static getNextState(
     currentState: StreamState,
@@ -95,6 +98,9 @@ export class StreamStateMachine {
       case 'transfer':
       case 'split':
         return 'Active';
+      // Defensive/unreachable: assertValidTransition above already throws for any
+      // action not permitted by TRANSITION_RULES for the current state, and every
+      // permitted action is handled explicitly by the cases above (issue #1051).
       default:
         return currentState;
     }

@@ -57,6 +57,12 @@ export const StreamTypeDefs = `
     autoRenew: Boolean!
     pausedAt: Int
     lockUntil: Int
+    delegation: StreamDelegation
+  }
+
+  type StreamDelegation {
+    currentDelegate: String
+    delegationHistory: [String!]!
   }
 `;
 
@@ -78,6 +84,29 @@ export function toStreamResolverResult(stream: Stream): StreamGraphQLResult {
 }
 
 /**
+ * The GraphQL resolver shape for a stream's recipient delegation state.
+ * An absent delegate is represented by `null`; history is always an array.
+ */
+export interface StreamDelegationGraphQLResult {
+  currentDelegate: string | null;
+  delegationHistory: string[];
+}
+
+/**
+ * Builds a GraphQL-ready delegation result without coupling callers to a
+ * particular GraphQL server or mutating the supplied delegation history.
+ */
+export function toStreamDelegationResolverResult(
+  currentDelegate: string | null | undefined,
+  delegationHistory: readonly string[] = [],
+): StreamDelegationGraphQLResult {
+  return {
+    currentDelegate: currentDelegate ?? null,
+    delegationHistory: [...delegationHistory],
+  };
+}
+
+/**
  * Framework-agnostic config for a `BigInt` custom scalar, matching the shape
  * `graphql`'s `GraphQLScalarType` constructor expects
  * (`new GraphQLScalarType(bigIntScalarConfig)`). Serializes and parses
@@ -89,12 +118,18 @@ export const bigIntScalarConfig = {
   description:
     'Arbitrary-precision integer, serialized as a string. Used for stream amounts in stroops (deposit, flowRate).',
   serialize(value: unknown): string {
+    if (typeof value === 'number' && !Number.isInteger(value)) {
+      throw new TypeError(`BigInt scalar cannot serialize non-integer number ${value}`);
+    }
     if (typeof value === 'bigint' || typeof value === 'number' || typeof value === 'string') {
       return BigInt(value).toString();
     }
     throw new TypeError(`BigInt scalar cannot serialize value of type ${typeof value}`);
   },
   parseValue(value: unknown): bigint {
+    if (typeof value === 'number' && !Number.isInteger(value)) {
+      throw new TypeError(`BigInt scalar cannot parse non-integer number ${value}`);
+    }
     if (typeof value === 'bigint' || typeof value === 'number' || typeof value === 'string') {
       return BigInt(value);
     }

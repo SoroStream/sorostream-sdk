@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { MockSoroStreamClient } from '../src/mock.js';
+import { ConnectionPool } from '../src/connectionPool.js';
 
 describe('#149 connection pooling', () => {
   it('getConnectionStats returns default maxConnections of 5', () => {

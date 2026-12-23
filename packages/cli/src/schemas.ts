@@ -9,6 +9,12 @@
 // ships compiled `dist/` output and the pre-generated `schemas/` files, not
 // the TypeScript source). Consumers of the SDK should import the static
 // schema files from `@sorostream/sdk/schemas/*` instead of running this.
+//
+// Issue #754: This file is intentionally NOT registered as a bin entry in
+// packages/cli/package.json so that it does not appear in the published
+// CLI binary's --help output. Repo maintainers invoke it via the
+// `generate-schemas` npm script, which uses the `build:maintainer` target
+// to compile this file before running it.
 import { Command } from 'commander';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -54,9 +60,12 @@ program
  * package's own directory. Works when run from within the sorostream-sdk
  * monorepo (`packages/cli` is two levels below the repo root); returns
  * `null` otherwise.
+ *
+ * @param startDir - Directory to begin the upward search from (defaults to
+ *   `__dirname`). Exposed for testing.
  */
-function findGeneratorScript(): string | null {
-  let dir = __dirname;
+export function findGeneratorScript(startDir: string = __dirname): string | null {
+  let dir = startDir;
   for (let i = 0; i < 5; i++) {
     const candidate = path.join(dir, 'scripts', 'generate-schemas.js');
     if (fs.existsSync(candidate)) return candidate;
@@ -65,4 +74,19 @@ function findGeneratorScript(): string | null {
   return null;
 }
 
-program.parse();
+// Only parse CLI arguments when this file is run directly (not when imported
+// by tests or other modules).
+// `process.argv[1]` is the script path Node was given; we compare its resolved
+// form against this file's URL so the guard works under both `node dist/schemas.js`
+// and `ts-node`/vitest transforms.
+import { fileURLToPath } from 'url';
+const _isMain = (() => {
+  try {
+    return process.argv[1] === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+})();
+if (_isMain) {
+  program.parse();
+}

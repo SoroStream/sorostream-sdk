@@ -8,11 +8,19 @@ import type { Network } from './types.js';
 import { isValidStellarAddress } from './utils.js';
 import { InvalidAddressError } from './errors.js';
 
-const HORIZON_URLS: Record<Network, string> = {
+export const HORIZON_URLS: Record<Network, string> = {
   mainnet: 'https://horizon.stellar.org',
   testnet: 'https://horizon-testnet.stellar.org',
   futurenet: 'https://horizon-futurenet.stellar.org',
 };
+
+/**
+ * Per-network Horizon base URL overrides (issue #692).
+ *
+ * Allows pointing the SDK at a self-hosted or regional Horizon instance
+ * without monkey-patching the default {@link HORIZON_URLS} map.
+ */
+export type HorizonUrlOverrides = Partial<Record<Network, string>>;
 
 /**
  * A single stream-related transaction from Horizon.
@@ -59,6 +67,93 @@ export interface TransactionHistoryOptions {
   cursor?: string;
   /** Optional contract ID filter for stream-related operations. */
   contractId?: string;
+  /** Override the Horizon base URL for this request. */
+  horizonUrl?: string;
+}
+
+/**
+ * Validates and normalizes an HTTP(S) Horizon base URL.
+ *
+ * **What is rejected:**
+ * - Non-HTTP(S) schemes (`ftp://`, `javascript:`, etc.)
+ * - Embedded credentials (`user:pass@host`)
+ * - Query strings (`?foo=bar`)
+ * - Hash fragments (`#section`)
+ *
+ * **What is intentionally allowed:**
+ * - A non-root path suffix (e.g. `https://proxy.example.com/horizon`).
+ *   This supports reverse-proxy deployments where Horizon is mounted under
+ *   a sub-path rather than at the root.  The path is preserved in the
+ *   returned URL and used as the base for every Horizon request.
+ *
+ * @param horizonUrl - The Horizon base URL string to validate.
+ * @returns The validated, trailing-slash-stripped URL string.
+ * @throws {TypeError} If the URL is not a valid HTTP(S) URL or contains
+ *   credentials, a query string, or a hash fragment.
+ */
+export function assertValidHorizonUrl(horizonUrl: string): string {
+  let url: URL;
+  try {
+    url = new URL(horizonUrl);
+  } catch {
+    throw new TypeError(`Invalid Horizon URL: "${horizonUrl}".`);
+  }
+
+  if (
+    (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new TypeError(
+      `Invalid Horizon URL: "${horizonUrl}". Use an HTTP(S) URL without credentials, query, or fragment.`,
+    );
+  }
+
+  // A non-root path is intentionally accepted: operators running Horizon behind
+  // a reverse proxy at a sub-path (e.g. /horizon) need the path to be part of
+  // the base URL.  Trailing slashes are stripped so that callers can safely
+  // append "/accounts/..." without producing a double slash.
+  return url.href.replace(/\/+$/, '');
+}
+
+/** Returns true when the hostname refers to a loopback address. */
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1';
+}
+
+/**
+ * Resolves the Horizon base URL for a network, applying any configured
+ * overrides on top of the built-in defaults (issue #692).
+ *
+ * Each override is validated with {@link assertValidHorizonUrl}; a malformed
+ * override throws a `TypeError` naming the offending network.
+ *
+ * @param network - The Stellar network to resolve a URL for
+ * @param overrides - Optional per-network Horizon URL overrides
+ * @returns The validated, normalized Horizon base URL
+ *
+ * @example
+ * ```ts
+ * const url = resolveHorizonUrl("testnet", {
+ *   testnet: "https://horizon.internal.example.com",
+ * });
+ * ```
+ */
+export function resolveHorizonUrl(network: Network, overrides?: HorizonUrlOverrides): string {
+  const override = overrides?.[network];
+  if (override === undefined) {
+    return HORIZON_URLS[network];
+  }
+
+  try {
+    return assertValidHorizonUrl(override);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new TypeError(`Invalid Horizon URL override for network "${network}": ${reason}`);
+  }
 }
 
 /**
@@ -67,6 +162,7 @@ export interface TransactionHistoryOptions {
  * @param streamId - The stream ID to query
  * @param network - The Stellar network to query
  * @param options - Pagination and filter options
+ * @param overrides - Optional per-network Horizon URL overrides (issue #692)
  * @returns Paginated transaction history
  *
  * @example
@@ -85,9 +181,13 @@ export async function getTransactionHistory(
   streamId: string,
   network: Network,
   options: TransactionHistoryOptions = {},
+  overrides?: HorizonUrlOverrides,
 ): Promise<TransactionHistoryPage> {
   const { limit = 10, cursor, contractId } = options;
-  const horizonUrl = HORIZON_URLS[network];
+  const horizonUrl =
+    options.horizonUrl === undefined
+      ? resolveHorizonUrl(network, overrides)
+      : assertValidHorizonUrl(options.horizonUrl);
 
   // Issue #458: sanitise the caller-supplied contract ID before it is
   // interpolated into the Horizon request URL, so a malformed value fails
@@ -164,6 +264,7 @@ export async function getTransactionHistory(
  * @param address - The Stellar address to query
  * @param network - The Stellar network to query
  * @param options - Pagination and filter options
+ * @param overrides - Optional per-network Horizon URL overrides (issue #692)
  * @returns Paginated transaction history
  *
  * @example
@@ -178,9 +279,13 @@ export async function getAddressActivity(
   address: string,
   network: Network,
   options: TransactionHistoryOptions = {},
+  overrides?: HorizonUrlOverrides,
 ): Promise<TransactionHistoryPage> {
   const { limit = 10, cursor, contractId } = options;
-  const horizonUrl = HORIZON_URLS[network];
+  const horizonUrl =
+    options.horizonUrl === undefined
+      ? resolveHorizonUrl(network, overrides)
+      : assertValidHorizonUrl(options.horizonUrl);
 
   // Issue #458: sanitise caller-supplied addresses before they are
   // interpolated into the Horizon request URL.
