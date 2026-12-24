@@ -12,6 +12,8 @@ coverage/
 test/__snapshots__/
 **/__snapshots__/
 *.snap
+testsnapshot/
+**/testsnapshot/
 
 # generated API docs (produced by `npm run docs`)
 docs/api/
