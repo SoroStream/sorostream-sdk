@@ -1618,6 +1618,65 @@ describe('isStreamUnderfunded', () => {
     });
     expect(isStreamUnderfunded(stream)).toBe(true);
   });
+
+  // ── Issue #1121 / #1205 edge cases ────────────────────────────────────────
+
+  it('returns false when exactly funded (remainingDeposit === expectedRemaining)', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const start = now - 500;
+    // 100 stroops/sec for 1000s = 100_000 stroops needed; deposit exactly covers it.
+    const stream = makeStream({
+      status: 'Active',
+      flowRate: 100n,
+      deposit: 100_000n,
+      startTime: start,
+      endTime: start + 1000,
+      lastWithdrawTime: start,
+    });
+    expect(isStreamUnderfunded(stream)).toBe(false);
+  });
+
+  it('returns true when exactly one stroop short of expected remaining', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const start = now - 500;
+    const stream = makeStream({
+      status: 'Active',
+      flowRate: 100n,
+      deposit: 99_999n,
+      startTime: start,
+      endTime: start + 1000,
+      lastWithdrawTime: start,
+    });
+    expect(isStreamUnderfunded(stream)).toBe(true);
+  });
+
+  it('returns false when already withdrawn past the end-time checkpoint', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const start = now - 500;
+    // lastWithdrawTime at endTime → expectedRemaining = 0 → never underfunded.
+    const stream = makeStream({
+      status: 'Active',
+      flowRate: 100n,
+      deposit: 0n,
+      startTime: start,
+      endTime: start + 1000,
+      lastWithdrawTime: start + 1000,
+    });
+    expect(isStreamUnderfunded(stream)).toBe(false);
+  });
+
+  it('returns false when stream is completed (status not Active)', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const stream = makeStream({
+      status: 'Completed',
+      flowRate: 100n,
+      deposit: 0n,
+      startTime: now,
+      endTime: now + 1000,
+      lastWithdrawTime: now,
+    });
+    expect(isStreamUnderfunded(stream)).toBe(false);
+  });
 });
 
 // ── Operator delegation tests ────────────────────────────────────────────────
