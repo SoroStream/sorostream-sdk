@@ -57,6 +57,26 @@ export function assertValidTransport(
   }
 }
 
+/**
+ * Client construction for CLI commands (#1155).
+ *
+ * Each CLI command handler (`cmdList`, `cmdCreate`, `cmdStreamCreate`,
+ * `cmdGet`, `cmdWithdraw`, `cmdCancel`, `cmdTopUp`, `cmdClaimable`, …)
+ * constructs a **fresh** `SoroStreamClient` via `createClient()` /
+ * `createClientWithAdapter()` for every invocation. There is **no** single
+ * long-lived client instance shared across sequential command calls within one
+ * process.
+ *
+ * This is intentional: the `sorostream` CLI is normally one-shot-per-process
+ * (the binary is spawned, runs one subcommand, and exits), so a per-command
+ * client is simple, stateless, and avoids stale connections or cached RPC
+ * state leaking between commands. It also means embedders that call the
+ * exported `cmd*` functions programmatically (e.g. from a test harness or a
+ * custom wrapper CLI) get an isolated client per call and should not rely on
+ * any client being reused between calls. If an embedder wants a shared client,
+ * they should construct one `SoroStreamClient` themselves and call the SDK
+ * methods directly rather than going through these command handlers.
+ */
 function createClientWithAdapter(options: GlobalOptions): {
   client: SoroStreamClient;
   adapter: ReturnType<typeof createKeypairAdapter>;

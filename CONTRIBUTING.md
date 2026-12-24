@@ -1,4 +1,4 @@
-# Contributing to sorostreams
+# Contributing to sorostream-sdk repo
 
 Thank you for your interest in contributing to SoroStream! This repo participates in the **Stellar Wave Program** on [Drips Wave](https://drips.network/wave).
 
