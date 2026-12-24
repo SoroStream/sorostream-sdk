@@ -9,7 +9,8 @@ interface UseClaimableResult {
 
 /**
  * React hook for fetching the claimable amount of a stream.
- * Polls every `pollInterval` milliseconds (defaults to 30_000).
+ * Polls every `pollInterval` milliseconds (defaults to 30_000) on both
+ * successful responses and failed requests (fixed interval, no error backoff).
  *
  * @param client - A connected `SoroStreamClient` instance.
  * @param streamId - The stream ID to check.
