@@ -23,6 +23,7 @@ const rule: Rule.RuleModule = {
   meta: {
     type: 'problem',
     deprecated: true,
+    replacedBy: ['require-claimable-before-withdraw'],
     docs: {
       description:
         'Disallow calling `withdraw` without a preceding `getClaimable` check in the same scope',

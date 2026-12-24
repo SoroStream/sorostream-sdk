@@ -48,6 +48,8 @@ export default [
 ];
 ```
 
+> **Manual configuration note:** If you configure `rules` individually rather than extending `plugin:@sorostream/recommended` or `sorostream.configs["flat/recommended"]`, use [`@sorostream/require-claimable-before-withdraw`](#require-claimable-before-withdraw) and do **not** enable [`@sorostream/no-withdraw-without-claimable-check`](#no-withdraw-without-claimable-check). The latter is a deprecated, non-fixable alias retained in `plugin.rules` only for backwards compatibility.
+
 ## Rules
 
 ### `require-claimable-before-withdraw`
