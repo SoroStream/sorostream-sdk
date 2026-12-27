@@ -178,7 +178,8 @@ describe('RetryBackoff', () => {
   });
 
   it('propagates a non-Error string thrown value through to the final rejection', async () => {
-    const { withRetry, SoroStreamRetryExhaustedError } = await import('../src/retry.js');
+    const { withRetry } = await import('../src/retry.js');
+    const { SoroStreamRetryExhaustedError } = await import('../src/errors.js');
 
     const thrown = 'boom';
     const fn = vi.fn(async () => {
@@ -207,7 +208,7 @@ describe('RetryBackoff', () => {
     expect(caught).toBeInstanceOf(SoroStreamRetryExhaustedError);
     const err = caught as InstanceType<typeof SoroStreamRetryExhaustedError>;
     // The original non-Error thrown value must be preserved, not lost.
-    expect(err.cause).toBe(thrown);
+    expect(err.originalError).toBe(thrown);
     expect(err.attempts.length).toBe(3);
     for (const attempt of err.attempts) {
       expect(attempt.error).toBe(thrown);
@@ -215,7 +216,8 @@ describe('RetryBackoff', () => {
   });
 
   it('propagates a non-Error object thrown value through to the final rejection', async () => {
-    const { withRetry, SoroStreamRetryExhaustedError } = await import('../src/retry.js');
+    const { withRetry } = await import('../src/retry.js');
+    const { SoroStreamRetryExhaustedError } = await import('../src/errors.js');
 
     const thrown = { code: 'E_FAIL', detail: 'x' };
     const fn = vi.fn(async () => {
@@ -244,7 +246,7 @@ describe('RetryBackoff', () => {
     expect(caught).toBeInstanceOf(SoroStreamRetryExhaustedError);
     const err = caught as InstanceType<typeof SoroStreamRetryExhaustedError>;
     // The original non-Error thrown value must be preserved, not lost.
-    expect(err.cause).toBe(thrown);
+    expect(err.originalError).toBe(thrown);
     expect(err.attempts.length).toBe(3);
     for (const attempt of err.attempts) {
       expect(attempt.error).toBe(thrown);

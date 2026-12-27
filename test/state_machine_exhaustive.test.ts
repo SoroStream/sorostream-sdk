@@ -188,9 +188,7 @@ describe('StreamStateMachine – getNextState unreachable default branch (#1051)
   });
 
   it('returns currentState unchanged when the guard is bypassed with an unknown action', () => {
-    const spy = vi
-      .spyOn(StreamStateMachine, 'assertValidTransition')
-      .mockImplementation(() => {});
+    const spy = vi.spyOn(StreamStateMachine, 'assertValidTransition').mockImplementation(() => {});
 
     const result = StreamStateMachine.getNextState('Active', 'not-a-real-action' as StreamAction);
 

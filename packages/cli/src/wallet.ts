@@ -25,7 +25,7 @@ export function createKeypairAdapter(secretKey: string): WalletAdapter {
       const passphrase = NETWORK_PASSPHRASES[network];
       if (!passphrase) {
         throw new Error(
-          `Unsupported network "${String(network)}". Expected one of: ${Object.keys(NETWORK_PASSPHRASES).join(', ')}.`
+          `Unsupported network "${String(network)}". Expected one of: ${Object.keys(NETWORK_PASSPHRASES).join(', ')}.`,
         );
       }
 
@@ -38,7 +38,7 @@ export function createKeypairAdapter(secretKey: string): WalletAdapter {
           `Failed to parse transaction XDR for network "${network}". ` +
             `Ensure the XDR string is a valid Stellar transaction envelope for this network. ` +
             `Underlying error: ${reason}`,
-          { cause: err }
+          { cause: err },
         );
       }
 

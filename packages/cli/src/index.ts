@@ -180,7 +180,7 @@ export function handleCliError(err: unknown): never {
 
 // Run the CLI; async command actions may reject, so use parseAsync and route
 // any rejection through handleCliError.
-;(async () => {
+(async () => {
   try {
     await program.parseAsync();
   } catch (err) {

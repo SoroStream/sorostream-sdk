@@ -310,9 +310,7 @@ export async function createFreighterMobileAdapter(
         unsubscribe = options.onBridgeResponse!((callbackUrl) => resolve(callbackUrl));
         timer = setTimeout(
           () =>
-            reject(
-              new Error(`Freighter mobile bridge failed to respond within ${timeoutMs}ms`),
-            ),
+            reject(new Error(`Freighter mobile bridge failed to respond within ${timeoutMs}ms`)),
           timeoutMs,
         );
         void Linking.openURL(url).catch((err) => {

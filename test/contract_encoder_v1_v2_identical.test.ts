@@ -16,7 +16,13 @@ describe('V1Encoder and V2Encoder produce identical output for every method (#10
 
   const calls: Record<string, (e: ReturnType<typeof createContractEncoder>) => unknown> = {
     createStream: (e) =>
-      e.createStream(A, { recipient: B, token: TOKEN, amount: 1000n, durationSeconds: 60, autoRenew: false } as never),
+      e.createStream(A, {
+        recipient: B,
+        token: TOKEN,
+        amount: 1000n,
+        durationSeconds: 60,
+        autoRenew: false,
+      } as never),
     withdraw: (e) => e.withdraw('1', B),
     cancelStream: (e) => e.cancelStream('1', A),
     topUp: (e) => e.topUp('1', A, 50n),
@@ -25,7 +31,13 @@ describe('V1Encoder and V2Encoder produce identical output for every method (#10
     operatorCancelStream: (e) => e.operatorCancelStream('1', B),
     operatorTopUp: (e) => e.operatorTopUp('1', B, 50n),
     splitStream: (e) =>
-      e.splitStream(A, { streamId: '1', ratioNumerator: 70, ratioDenominator: 100, recipientA: B, recipientB: C } as never),
+      e.splitStream(A, {
+        streamId: '1',
+        ratioNumerator: 70,
+        ratioDenominator: 100,
+        recipientA: B,
+        recipientB: C,
+      } as never),
     transferStream: (e) => e.transferStream('1', A, B),
     pauseStream: (e) => e.pauseStream('1', A),
     resumeStream: (e) => e.resumeStream('1', A),
@@ -43,7 +55,9 @@ describe('V1Encoder and V2Encoder produce identical output for every method (#10
   }
 
   it('covers every method on the encoder interface', () => {
-    const methods = Object.getOwnPropertyNames(Object.getPrototypeOf(v1)).filter((m) => m !== 'constructor');
+    const methods = Object.getOwnPropertyNames(Object.getPrototypeOf(v1)).filter(
+      (m) => m !== 'constructor',
+    );
     expect(Object.keys(calls).sort()).toEqual(methods.sort());
   });
 });

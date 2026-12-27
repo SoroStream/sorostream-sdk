@@ -346,20 +346,9 @@ describe('Issue #406: Cloudflare Workers compatibility — no Buffer API', () =>
     expect(memo.type).toBe('hash');
   });
 
-  it('encodeMemoHash zero-pads input shorter than 32 bytes', () => {
-    const data = new Uint8Array(16).fill(0xff);
-    const memo = encodeMemoHash(data);
-    expect(memo).toBeDefined();
-    expect(memo.value).toHaveLength(32);
-  });
-
-  it('encodeMemoHash truncates input longer than 32 bytes with a warning', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const data = new Uint8Array(40).fill(0x01);
-    const memo = encodeMemoHash(data);
-    expect(memo.value).toHaveLength(32);
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('truncating'));
-    warnSpy.mockRestore();
+  it('encodeMemoHash rejects input that is not exactly 32 bytes', () => {
+    expect(() => encodeMemoHash(new Uint8Array(16))).toThrow(/exactly 32 bytes/);
+    expect(() => encodeMemoHash(new Uint8Array(40))).toThrow(/exactly 32 bytes/);
   });
 
   it('decodeMemo returns a Uint8Array for hash memos', () => {

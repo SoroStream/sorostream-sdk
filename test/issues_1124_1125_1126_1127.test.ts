@@ -182,7 +182,8 @@ describe('Issue #1124: aggregateStreamsByToken — claimedSoFar for a Completed 
       BigInt(active.endTime - active.lastWithdrawTime),
       activeDeposit,
     );
-    const activeClaimedSoFar = activeDeposit > activeRemaining ? activeDeposit - activeRemaining : 0n;
+    const activeClaimedSoFar =
+      activeDeposit > activeRemaining ? activeDeposit - activeRemaining : 0n;
 
     // The completed+fully-withdrawn stream contributes the full deposit.
     expect(agg!.claimedSoFar).toBe(activeClaimedSoFar + completedDeposit);
@@ -265,7 +266,12 @@ describe('Issue #1125: toFiatDisplay — precision-loss for very small pricePerU
 
 describe('Issue #1126: calculateVestingSchedule — cliffSeconds exactly equals totalSeconds', () => {
   function makeVestingStream(
-    overrides: Partial<Stream> & { startTime: number; endTime: number; flowRate: bigint; deposit: bigint },
+    overrides: Partial<Stream> & {
+      startTime: number;
+      endTime: number;
+      flowRate: bigint;
+      deposit: bigint;
+    },
   ): Stream {
     return {
       id: '0',
@@ -409,11 +415,15 @@ describe('Issue #1127: isValidStellarAddress and isFederationAddress — empty s
 
     it('returns true for a valid G-address', () => {
       // 55 uppercase base-32 characters after the leading 'G'
-      expect(isValidStellarAddress('GABC2DEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUV')).toBe(true);
+      expect(
+        isValidStellarAddress('GABC2DEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUV'),
+      ).toBe(true);
     });
 
     it('returns true for a valid C-address (contract)', () => {
-      expect(isValidStellarAddress('CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM')).toBe(true);
+      expect(
+        isValidStellarAddress('CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM'),
+      ).toBe(true);
     });
 
     it('returns false for a one-character string', () => {
@@ -426,7 +436,9 @@ describe('Issue #1127: isValidStellarAddress and isFederationAddress — empty s
 
     it('returns false for an address starting with an invalid prefix', () => {
       // Must start with G or C
-      expect(isValidStellarAddress('SABC2DEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUV')).toBe(false);
+      expect(
+        isValidStellarAddress('SABC2DEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUV'),
+      ).toBe(false);
     });
   });
 
@@ -449,7 +461,9 @@ describe('Issue #1127: isValidStellarAddress and isFederationAddress — empty s
     });
 
     it('returns false for a Stellar G-address', () => {
-      expect(isFederationAddress('GABC2DEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUV')).toBe(false);
+      expect(isFederationAddress('GABC2DEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUV')).toBe(
+        false,
+      );
     });
 
     it('returns false for a string with only an asterisk', () => {

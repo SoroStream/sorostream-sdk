@@ -31,15 +31,11 @@ describe('validateChangelogLine — prose and blank lines', () => {
   });
 
   it('accepts a plain paragraph sentence', () => {
-    expect(
-      validateChangelogLine('This release improves performance across the board.'),
-    ).toBeNull();
+    expect(validateChangelogLine('This release improves performance across the board.')).toBeNull();
   });
 
   it('accepts a second paragraph sentence that does not start with - or ###', () => {
-    expect(
-      validateChangelogLine('See the migration guide for details.'),
-    ).toBeNull();
+    expect(validateChangelogLine('See the migration guide for details.')).toBeNull();
   });
 });
 

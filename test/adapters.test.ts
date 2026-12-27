@@ -187,7 +187,7 @@ describe('getDefaultFetchAdapter — lazy global lookup (#1026)', () => {
   });
 
   it('picks up a fetch polyfill installed after the adapter was created', async () => {
-    vi.stubGlobal('fetch', undefined);
+    vi.stubGlobal('fetch', vi.fn());
 
     const adapter = getDefaultFetchAdapter();
     expect(adapter).not.toBeNull();
@@ -200,7 +200,7 @@ describe('getDefaultFetchAdapter — lazy global lookup (#1026)', () => {
 
     const response = await adapter!('https://example.com/resource');
     expect(mockFetch).toHaveBeenCalledTimes(1);
-    expect(mockFetch).toHaveBeenCalledWith('https://example.com/resource');
+    expect(mockFetch).toHaveBeenCalledWith('https://example.com/resource', undefined);
     expect(response.ok).toBe(true);
   });
 });

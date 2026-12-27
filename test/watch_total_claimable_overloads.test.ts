@@ -240,11 +240,7 @@ describe('Issue #1119 — shape 4: object map of reconcile functions', () => {
     const reconcileKnown = vi.fn(() => Promise.resolve(999n));
     const onTotalChange = vi.fn();
 
-    const unsub = watchTotalClaimable(
-      [s1, s2],
-      { known: reconcileKnown },
-      onTotalChange,
-    );
+    const unsub = watchTotalClaimable([s1, s2], { known: reconcileKnown }, onTotalChange);
 
     await Promise.resolve();
     await Promise.resolve();

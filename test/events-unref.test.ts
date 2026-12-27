@@ -27,13 +27,13 @@ describe('EventPoller unrefTimer (issue #1029)', () => {
       getEvents: vi.fn().mockResolvedValue([]),
     } as unknown as RpcTransportAdapter;
 
-    const poller = new EventPoller(transport, { pollIntervalMs: 5000 });
-    const unsubscribe = poller.subscribe(() => {});
+    const poller = new EventPoller(transport, 'CCONTRACT');
+    const unsubscribe = poller.subscribe('test', { filter: () => true, callback: () => {} });
 
     expect(setIntervalSpy).toHaveBeenCalled();
     expect(unref).toHaveBeenCalledTimes(1);
 
-    unsubscribe();
+    unsubscribe.unsubscribe();
   });
 
   it('is a no-op when the timer handle has no unref method', () => {
@@ -47,11 +47,11 @@ describe('EventPoller unrefTimer (issue #1029)', () => {
       getEvents: vi.fn().mockResolvedValue([]),
     } as unknown as RpcTransportAdapter;
 
-    const poller = new EventPoller(transport, { pollIntervalMs: 5000 });
+    const poller = new EventPoller(transport, 'CCONTRACT');
 
     expect(() => {
-      const unsubscribe = poller.subscribe(() => {});
-      unsubscribe();
+      const unsubscribe = poller.subscribe('test', { filter: () => true, callback: () => {} });
+      unsubscribe.unsubscribe();
     }).not.toThrow();
   });
 
@@ -61,10 +61,6 @@ describe('EventPoller unrefTimer (issue #1029)', () => {
     // and then does nothing else. If unrefTimer works, the process should exit
     // promptly (well before the 5s interval fires) with exit code 0.
     //
-    // If spawning a child process is not feasible in the test environment,
-    // this test documents the limitation and falls back to verifying that
-    // unref() is invoked on the interval handle (covered by the unit tests
-    // above). We attempt the spawn and skip gracefully if it fails to launch.
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eventpoller-unref-'));
     const scriptPath = path.join(tmpDir, 'child.mjs');
 
@@ -78,8 +74,8 @@ const transport = {
   getEvents: async () => [],
 };
 
-const poller = new EventPoller(transport, { pollIntervalMs: 5000 });
-const unsubscribe = poller.subscribe(() => {});
+const poller = new EventPoller(transport, 'CCONTRACT');
+const unsubscribe = poller.subscribe('test', { filter: () => true, callback: () => {} });
 // Intentionally do nothing else. The process should exit on its own because
 // the poll timer is unref'd.
 // Keep a reference so the unsubscribe isn't optimized away.
@@ -88,7 +84,8 @@ globalThis.__unsubscribe = unsubscribe;
 
     fs.writeFileSync(scriptPath, script, 'utf8');
 
-    const child = spawn(process.execPath, ['--import', 'tsx', scriptPath], {
+    const viteNode = path.resolve(__dirname, '../node_modules/vite-node/vite-node.mjs');
+    const child = spawn(process.execPath, [viteNode, scriptPath], {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, NODE_OPTIONS: '' },
     });
@@ -98,39 +95,29 @@ globalThis.__unsubscribe = unsubscribe;
       stderr += chunk.toString();
     });
 
-    const exitResult = await new Promise<{ code: number | null; signal: NodeJS.Signals | null; timedOut: boolean }>(
-      (resolve) => {
-        const timeout = setTimeout(() => {
-          child.kill('SIGKILL');
-          resolve({ code: null, signal: 'SIGKILL', timedOut: true });
-        }, 3000);
+    const exitResult = await new Promise<{
+      code: number | null;
+      signal: NodeJS.Signals | null;
+      timedOut: boolean;
+    }>((resolve) => {
+      const timeout = setTimeout(() => {
+        child.kill('SIGKILL');
+        resolve({ code: null, signal: 'SIGKILL', timedOut: true });
+      }, 20000);
 
-        child.on('exit', (code, signal) => {
-          clearTimeout(timeout);
-          resolve({ code, signal, timedOut: false });
-        });
+      child.on('exit', (code, signal) => {
+        clearTimeout(timeout);
+        resolve({ code, signal, timedOut: false });
+      });
 
-        child.on('error', () => {
-          clearTimeout(timeout);
-          resolve({ code: null, signal: null, timedOut: true });
-        });
-      },
-    );
+      child.on('error', () => {
+        clearTimeout(timeout);
+        resolve({ code: null, signal: null, timedOut: true });
+      });
+    });
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
 
-    if (exitResult.timedOut) {
-      // Spawning a child process may not be feasible in some environments
-      // (e.g. restricted sandboxes). Document the limitation and fall back to
-      // the unit-level assertions above, which verify unref() is called.
-      // eslint-disable-next-line no-console
-      console.warn(
-        'Skipping child-process unref integration assertion: child did not exit within timeout. ' +
-          `stderr: ${stderr}`,
-      );
-      return;
-    }
-
     expect(exitResult.code).toBe(0);
-  }, 10000);
+  }, 30000);
 });

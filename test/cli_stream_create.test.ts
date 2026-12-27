@@ -156,9 +156,10 @@ describe('stream create — resolveCreateParams', () => {
       expect(err.message).not.toContain('NaN');
     }
 
-    // All three should share the same error message format.
-    expect(nanError.message).toBe(zeroError.message);
-    expect(nanError.message).toBe(negativeError.message);
+    // All three share one format; only the quoted input differs.
+    const format = (e: Error) => e.message.replace(/"[^"]*"/, '""');
+    expect(format(nanError)).toBe(format(zeroError));
+    expect(format(nanError)).toBe(format(negativeError));
   });
 });
 

@@ -136,12 +136,20 @@ describe('createAsyncStorageAdapter', () => {
   });
 });
 
+// Delivers the deep-link callback URL as soon as the adapter subscribes.
+const respondWith = (field: 'publicKey' | 'signedXdr', value: string) =>
+  vi.fn((handler: (url: string) => void) => {
+    handler(`sorostream://callback?${field}=${value}`);
+    return () => {};
+  });
+
 describe('createFreighterMobileAdapter', () => {
   const TEST_PUBLIC_KEY = 'GDDZFLD7ZQTSSDLWEMSD6UML2MTU4KKNCH765GZOVHAYKZNRJMWV4GMF';
   const TEST_SIGNED_XDR = 'signed_xdr_from_bridge';
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockLinking.openURL.mockResolvedValue(undefined);
     vi.stubGlobal('Linking', mockLinking);
   });
 
@@ -151,7 +159,7 @@ describe('createFreighterMobileAdapter', () => {
 
   it('should return a valid WalletAdapter', async () => {
     const adapter = await createFreighterMobileAdapter({
-      waitForBridgeResponse: async () => TEST_PUBLIC_KEY,
+      onBridgeResponse: respondWith('publicKey', TEST_PUBLIC_KEY),
     });
     expect(typeof adapter.isConnected).toBe('function');
     expect(typeof adapter.getPublicKey).toBe('function');
@@ -160,34 +168,34 @@ describe('createFreighterMobileAdapter', () => {
 
   describe('success path', () => {
     it('getPublicKey opens the deep link and returns the bridge response', async () => {
-      const waitForBridgeResponse = vi.fn().mockResolvedValue(TEST_PUBLIC_KEY);
-      const adapter = await createFreighterMobileAdapter({ waitForBridgeResponse });
+      const onBridgeResponse = respondWith('publicKey', TEST_PUBLIC_KEY);
+      const adapter = await createFreighterMobileAdapter({ onBridgeResponse });
 
       const publicKey = await adapter.getPublicKey();
 
       expect(mockLinking.openURL).toHaveBeenCalledWith(
         'freighter://sign/public-key?network=testnet',
       );
-      expect(waitForBridgeResponse).toHaveBeenCalledTimes(1);
+      expect(onBridgeResponse).toHaveBeenCalledTimes(1);
       expect(publicKey).toBe(TEST_PUBLIC_KEY);
     });
 
     it('signTransaction opens the deep link and returns the signed XDR from the bridge response', async () => {
-      const waitForBridgeResponse = vi.fn().mockResolvedValue(TEST_SIGNED_XDR);
-      const adapter = await createFreighterMobileAdapter({ waitForBridgeResponse });
+      const onBridgeResponse = respondWith('signedXdr', TEST_SIGNED_XDR);
+      const adapter = await createFreighterMobileAdapter({ onBridgeResponse });
 
       const signed = await adapter.signTransaction('test_xdr_string', 'testnet');
 
       expect(mockLinking.openURL).toHaveBeenCalledWith(
         'freighter://sign/sign-tx?network=testnet&xdr=test_xdr_string',
       );
-      expect(waitForBridgeResponse).toHaveBeenCalledTimes(1);
+      expect(onBridgeResponse).toHaveBeenCalledTimes(1);
       expect(signed).toBe(TEST_SIGNED_XDR);
     });
 
     it('encodes the XDR in the URL', async () => {
-      const waitForBridgeResponse = vi.fn().mockResolvedValue(TEST_SIGNED_XDR);
-      const adapter = await createFreighterMobileAdapter({ waitForBridgeResponse });
+      const onBridgeResponse = respondWith('signedXdr', TEST_SIGNED_XDR);
+      const adapter = await createFreighterMobileAdapter({ onBridgeResponse });
 
       await adapter.signTransaction('special chars ?&=', 'testnet');
 
@@ -226,28 +234,24 @@ describe('createFreighterMobileAdapter', () => {
 
   describe('timeout path', () => {
     it('getPublicKey rejects with a timeout error when the bridge never responds', async () => {
-      const waitForBridgeResponse = vi.fn(
-        () => new Promise<string>(() => {}),
-      );
+      const onBridgeResponse = vi.fn(() => () => {});
       const adapter = await createFreighterMobileAdapter({
-        waitForBridgeResponse,
+        onBridgeResponse,
         timeoutMs: 10,
       });
 
-      await expect(adapter.getPublicKey()).rejects.toThrow(/timed out/i);
+      await expect(adapter.getPublicKey()).rejects.toThrow(/failed to respond within/i);
     });
 
     it('signTransaction rejects with a timeout error when the bridge never responds', async () => {
-      const waitForBridgeResponse = vi.fn(
-        () => new Promise<string>(() => {}),
-      );
+      const onBridgeResponse = vi.fn(() => () => {});
       const adapter = await createFreighterMobileAdapter({
-        waitForBridgeResponse,
+        onBridgeResponse,
         timeoutMs: 10,
       });
 
       await expect(adapter.signTransaction('test_xdr_string', 'testnet')).rejects.toThrow(
-        /timed out/i,
+        /failed to respond within/i,
       );
     });
   });

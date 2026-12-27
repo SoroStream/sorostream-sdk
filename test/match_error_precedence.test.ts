@@ -128,7 +128,9 @@ describe('Issue #1128 — isAuthError type guard', () => {
   });
 
   it('returns true for SoroStreamDependencyError', () => {
-    expect(isAuthError(new SoroStreamDependencyError('@stellar/stellar-sdk', '^13.0.0', '12.0.0'))).toBe(true);
+    expect(
+      isAuthError(new SoroStreamDependencyError('@stellar/stellar-sdk', '^13.0.0', '12.0.0')),
+    ).toBe(true);
   });
 
   it('returns true for TransactionMutatedError', () => {
@@ -266,10 +268,7 @@ describe('Issue #1128 — matchError first-match-wins precedence', () => {
   });
 
   it('network order is stable across all network subclasses', () => {
-    const errors = [
-      makeRetryExhausted(),
-      new FederationResolutionError('a*b.com', 'timeout'),
-    ];
+    const errors = [makeRetryExhausted(), new FederationResolutionError('a*b.com', 'timeout')];
     for (const err of errors) {
       const onNetwork = vi.fn();
       const onContract = vi.fn();

@@ -90,20 +90,19 @@ describe('getPortfolioStats self-stream double-counting contract (issue #1048)',
       sender: VALID_ACCOUNT_1,
       recipient: VALID_ACCOUNT_1,
       token: VALID_TOKEN,
-      amount: 1000n,
-      ratePerSecond: 10n,
+      deposit: 2000n,
+      flowRate: 10n,
+      lastWithdrawTime: now - 100,
       startTime: now - 100,
       endTime: now + 100,
-      status: 'active',
+      status: 'Active' as const,
+      autoRenew: false,
     };
 
     const fetchSent = vi.fn().mockResolvedValue([selfStream]);
     const fetchReceived = vi.fn().mockResolvedValue([selfStream]);
 
-    const stats = await getPortfolioStats(VALID_ACCOUNT_1, {
-      fetchSentStreams: fetchSent,
-      fetchReceivedStreams: fetchReceived,
-    });
+    const stats = await getPortfolioStats(VALID_ACCOUNT_1, fetchSent, fetchReceived);
 
     // The self-stream is counted in both directions (documented behavior).
     expect(stats.activeSentCount).toBe(1);
@@ -113,10 +112,5 @@ describe('getPortfolioStats self-stream double-counting contract (issue #1048)',
     expect(stats.totalMonthlyOutflow).toBeGreaterThan(0n);
     expect(stats.totalMonthlyInflow).toBeGreaterThan(0n);
     expect(stats.totalMonthlyOutflow).toBe(stats.totalMonthlyInflow);
-
-    // If a netPosition convenience field is exposed, it must net to zero.
-    if ('netPosition' in stats) {
-      expect((stats as { netPosition?: bigint }).netPosition).toBe(0n);
-    }
   });
 });

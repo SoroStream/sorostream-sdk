@@ -28,9 +28,7 @@ describe('evaluateRatioGuard', () => {
 
   it('returns null regardless of other entry-point sizes being present', () => {
     // wallets.mjs, batch.mjs etc. are present but neither required key is
-    expect(
-      evaluateRatioGuard({ 'wallets.mjs': 5, 'batch.mjs': 3 }),
-    ).toBeNull();
+    expect(evaluateRatioGuard({ 'wallets.mjs': 5, 'batch.mjs': 3 })).toBeNull();
   });
 
   // -------------------------------------------------------------------------

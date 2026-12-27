@@ -35,9 +35,7 @@ const REQUIRED_TRANSPORT_METHODS = [
  * `RpcTransportAdapter` surface, so a malformed object fails early with a
  * clear message instead of deep inside the client's first RPC call.
  */
-export function assertValidTransport(
-  transport: unknown,
-): asserts transport is RpcTransportAdapter {
+export function assertValidTransport(transport: unknown): asserts transport is RpcTransportAdapter {
   if (transport === null || typeof transport !== 'object') {
     throw new Error(
       `Invalid transport option: expected an object implementing RpcTransportAdapter, got ${

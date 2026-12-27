@@ -270,14 +270,26 @@ describe('Issue #1117 — getPortfolioStats return value shape', () => {
   it('propagates rejection from getStreamsBySender', async () => {
     const err = new Error('RPC error');
     await expect(
-      getPortfolioStats(TEST_ADDRESS, async () => { throw err; }, async () => []),
+      getPortfolioStats(
+        TEST_ADDRESS,
+        async () => {
+          throw err;
+        },
+        async () => [],
+      ),
     ).rejects.toThrow('RPC error');
   });
 
   it('propagates rejection from getStreamsByRecipient', async () => {
     const err = new Error('RPC timeout');
     await expect(
-      getPortfolioStats(TEST_ADDRESS, async () => [], async () => { throw err; }),
+      getPortfolioStats(
+        TEST_ADDRESS,
+        async () => [],
+        async () => {
+          throw err;
+        },
+      ),
     ).rejects.toThrow('RPC timeout');
   });
 });

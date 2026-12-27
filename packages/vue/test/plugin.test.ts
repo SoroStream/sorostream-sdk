@@ -173,12 +173,8 @@ describe('useSoroStreamClient (#801)', () => {
 });
 
 describe('SoroStreamPlugin duplicate installation (#1028)', () => {
-  it('resolves the most recently provided client when installed twice on the same app', () => {
-    // Vue's provide/inject semantics mean the most recent provide for a given
-    // key wins. SoroStreamPlugin.install() intentionally has no duplicate-install
-    // guard, so installing it twice with two different clients results in the
-    // second client being injected. This test verifies and documents that
-    // behavior rather than assuming it.
+  it('keeps the first client when installed twice on the same app', () => {
+    // app.use() ignores a plugin that is already installed, so the first client stays.
     const clientA = makeMockClient();
     const clientB = makeMockClient();
     let resolvedClient: SoroStreamClient | null = null;
@@ -198,7 +194,7 @@ describe('SoroStreamPlugin duplicate installation (#1028)', () => {
     app.mount(div);
     app.unmount();
 
-    expect(resolvedClient).toBe(clientB);
-    expect(resolvedClient).not.toBe(clientA);
+    expect(resolvedClient).toBe(clientA);
+    expect(resolvedClient).not.toBe(clientB);
   });
 });

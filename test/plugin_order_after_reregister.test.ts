@@ -4,7 +4,8 @@ import type { SoroStreamPlugin } from '../src/types';
 
 /** #1083: ordering after register, unregister, then register under a name still in use. */
 describe('PluginRegistry order across unregister and re-register (#1083)', () => {
-  const plugin = (id: string): SoroStreamPlugin => ({ before: async () => undefined, name: id }) as unknown as SoroStreamPlugin;
+  const plugin = (id: string): SoroStreamPlugin =>
+    ({ before: async () => undefined, name: id }) as unknown as SoroStreamPlugin;
 
   it('keeps registration order for the remaining plugins after an unregister', () => {
     const registry = new PluginRegistry();

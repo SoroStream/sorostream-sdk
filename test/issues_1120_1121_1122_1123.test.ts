@@ -14,7 +14,12 @@
  *         original relative order after sorting.
  */
 import { describe, it, expect } from 'vitest';
-import { detectStreamDrift, isStreamUnderfunded, filterStreams, sortStreams } from '../src/utils.js';
+import {
+  detectStreamDrift,
+  isStreamUnderfunded,
+  filterStreams,
+  sortStreams,
+} from '../src/utils.js';
 import type { Stream } from '../src/types.js';
 
 // ── Shared helpers ────────────────────────────────────────────────────────────

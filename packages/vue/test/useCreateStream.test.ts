@@ -21,9 +21,7 @@ import { effectScope } from 'vue';
 
 import { useCreateStream, validateCreateStreamParams } from '../src/useCreateStream.js';
 import type { CreateStreamClientLike } from '../src/useCreateStream.js';
-import {
-  validateCreateStreamParams as reactValidateCreateStreamParams,
-} from '../../react/src/useCreateStream.js';
+import { validateCreateStreamParams as reactValidateCreateStreamParams } from '../../react/src/useCreateStream.js';
 import type { CreateStreamParams, CreateStreamDryRunResult } from '../../../src/types.js';
 import { assertStellarAddress } from '../../../src/utils.js';
 
