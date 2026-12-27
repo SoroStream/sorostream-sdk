@@ -28,10 +28,6 @@ function isActiveNonExpired(s: Stream): boolean {
  * deduplicated: a self-stream (sender === recipient) returned by both
  * fetchers contributes to both the sent and received totals.
  *
- * `netPosition` is provided as a convenience: it equals
- * `totalMonthlyInflow - totalMonthlyOutflow` (so a self-stream nets to zero
- * there, even though it is counted in both gross totals).
- *
  * @param address - The Stellar address to query.
  * @param getStreamsBySender - Async function returning all streams sent by `address`.
  * @param getStreamsByRecipient - Async function returning all streams received by `address`.
@@ -76,6 +72,5 @@ export async function getPortfolioStats(
     totalClaimable,
     totalMonthlyOutflow,
     totalMonthlyInflow,
-    netPosition: totalMonthlyInflow - totalMonthlyOutflow,
   };
 }

@@ -122,7 +122,9 @@ export class MockSoroStreamClient {
    * Events recorded for a stream, oldest first: the same order the
    * indexer-backed client returns them in (ascending ledger) (#1077).
    */
-  async getStreamHistory(streamId: string): Promise<PaginatedEvents> {
+  async getStreamHistory(
+    streamId: string,
+  ): Promise<Omit<PaginatedEvents, 'events'> & { events: StreamEvent[] }> {
     const events = this.history.filter((e) => e.streamId === streamId);
     return { events, cursor: '', hasMore: false, latestLedger: 0 };
   }

@@ -111,6 +111,13 @@ export function assertValidHorizonUrl(horizonUrl: string): string {
     );
   }
 
+  // Same rule as RPC URLs (#463): plain http is only for local development.
+  if (url.protocol === 'http:' && !isLoopbackHostname(url.hostname)) {
+    throw new TypeError(
+      `Invalid Horizon URL: "${horizonUrl}". Use "https://", or a loopback host for local development.`,
+    );
+  }
+
   // A non-root path is intentionally accepted: operators running Horizon behind
   // a reverse proxy at a sub-path (e.g. /horizon) need the path to be part of
   // the base URL.  Trailing slashes are stripped so that callers can safely

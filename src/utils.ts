@@ -1545,7 +1545,29 @@ export function watchTotalClaimable(
     );
   });
 
+  // Reconcile once up front when the caller supplied a source, as the array
+  // form does, instead of waiting for the first reconcile interval.
+  let stopped = false;
+  const hasReconcileSource =
+    typeof reconcileMapOrCb === 'object' ||
+    (typeof reconcileMapOrCb === 'function' && onTotalChange !== undefined);
+  if (hasReconcileSource) {
+    streams.forEach((stream, idx) => {
+      reconcileFn(stream, idx).then(
+        (val) => {
+          if (stopped) return;
+          values.set(stream.id, val);
+          calculateAndEmitTotal();
+        },
+        () => {
+          // keep the interpolated value; the interval retries
+        },
+      );
+    });
+  }
+
   return () => {
+    stopped = true;
     for (const unsub of unsubscribes) {
       unsub();
     }

@@ -588,6 +588,11 @@ function streamToJSONMethod(this: Stream): Record<string, unknown> {
 
 // Builds the Stream directly, assigning optional fields in place instead of
 // spreading throwaway `{ pausedAt }` / `{}` objects (issue #617).
+/** The contract's unit-variant enum decodes as `['Active']`, not `'Active'`. */
+function decodeStatus(value: unknown): Stream['status'] {
+  return (Array.isArray(value) ? value[0] : value) as Stream['status'];
+}
+
 function nativeToStream(raw: Record<string, unknown>): Stream {
   const stream: Stream = {
     id: safeIdString(raw['id']),
@@ -599,7 +604,7 @@ function nativeToStream(raw: Record<string, unknown>): Stream {
     startTime: Number(raw['start_time']),
     endTime: Number(raw['end_time']),
     lastWithdrawTime: Number(raw['last_withdraw_time']),
-    status: raw['status'] as Stream['status'],
+    status: decodeStatus(raw['status']),
     autoRenew: Boolean(raw['auto_renew']),
     toJSON: streamToJSONMethod,
   };
@@ -622,7 +627,7 @@ function scValToStream(val: xdr.ScVal): Stream {
     startTime: Number(raw['start_time']),
     endTime: Number(raw['end_time']),
     lastWithdrawTime: Number(raw['last_withdraw_time']),
-    status: raw['status'] as Stream['status'],
+    status: decodeStatus(raw['status']),
     autoRenew: Boolean(raw['auto_renew']),
     ...(raw['paused_at'] != null ? { pausedAt: Number(raw['paused_at']) } : {}),
     ...(raw['lock_until'] != null ? { lockUntil: Number(raw['lock_until']) } : {}),
@@ -5370,7 +5375,7 @@ export class SoroStreamClient<TEventData = Record<string, unknown>> {
     }
 
     return this.requestDedup.dedupe(
-      dedupKey('getStreamsBySender', networkAtCallTime, sender, pagination),
+      dedupKey('getStreamsBySender', networkAtCallTime, sender, pagination, filter),
       async (): Promise<Stream[] | PaginatedStreams> => {
         const args: xdr.ScVal[] = [cachedScVal(sender, 'address')];
 
@@ -5398,11 +5403,14 @@ export class SoroStreamClient<TEventData = Record<string, unknown>> {
         }
 
         const raw = scValToNative(returnVal) as Record<string, unknown>[];
-        const streams = raw.map(nativeToStream);
+        let streams = raw.map(nativeToStream);
+        if (hasFilter) {
+          streams = filterStreams(streams, filter!);
+        }
 
         // Only cache non-paginated results, and only when the network hasn't
         // switched mid-flight (mirrors the guard in getStream).
-        if (!pagination && networkAtCallTime === this.network) {
+        if (!pagination && !hasFilter && networkAtCallTime === this.network) {
           this.senderCache.set(cacheKey, streams);
         }
 

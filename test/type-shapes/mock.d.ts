@@ -19,6 +19,7 @@
  * const claimable = await mock.getClaimable(streamId);
  * ```
  */
+import type { PaginatedEvents } from './indexer.js';
 import type { BatchCancelResult, CancelStreamParams, CloneStreamOverrides, CreateStreamParams, PaginatedStreams, PaginationParams, SetOperatorParams, SplitStreamParams, SplitStreamResult, Stream, StreamBalance, StreamEvent, StreamEventFilter, StreamFilterCriteria, StreamSnapshot, StreamSubscription, SoroStreamPlugin, TopUpParams, TransferStreamParams, PauseStreamParams, ResumeStreamParams, UpdateFlowRateParams, OperatorTopUpParams, WithdrawParams, WriteOptions, GetStreamsOptions, BatchStreamsResult, SimulateStreamResult, StellarAddress } from './types.js';
 import { SoroStreamObservable } from './observable.js';
 export declare class MockSoroStreamClient {
@@ -32,6 +33,14 @@ export declare class MockSoroStreamClient {
     seedStream(stream: Stream): void;
     /** Simulate `seconds` of time passing on a stream by shifting its timestamps backward. */
     advanceTime(streamId: string, seconds: number): void;
+    private readonly history;
+    /**
+     * Events recorded for a stream, oldest first: the same order the
+     * indexer-backed client returns them in (ascending ledger) (#1077).
+     */
+    getStreamHistory(streamId: string): Promise<Omit<PaginatedEvents, 'events'> & {
+        events: StreamEvent[];
+    }>;
     private emit;
     createStream(params: CreateStreamParams, _signal?: AbortSignal, options?: WriteOptions): Promise<{
         streamId: string;
